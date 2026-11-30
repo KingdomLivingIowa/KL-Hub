@@ -7,7 +7,7 @@ const SUPABASE_URL = 'https://pmvxnetpbxuzkrxitioc.supabase.co';
 const PAGE_SIZE = 25;
 const PAUSE_EMAILS_KEY = 'kl_pause_application_emails';
 
-function Admissions() {
+function Admissions({ onOpenClient }) {
   const { isAdmin } = useUser();
   const [applications, setApplications] = useState([]);
   const [clients, setClients] = useState([]);
@@ -36,6 +36,8 @@ function Admissions() {
   const [duplicateModal, setDuplicateModal] = useState(null);
   const [mergeReturningModal, setMergeReturningModal] = useState(null);
   const [mergeWizardOpen, setMergeWizardOpen] = useState(false);
+  // After a merge: { clientId, name, statusNote } — shows the "Merged" box with a View Client button
+  const [mergedInfo, setMergedInfo] = useState(null);
   const [merging, setMerging] = useState(false);
   const [acceptingId, setAcceptingId] = useState(null); // eslint-disable-line no-unused-vars
   const [sendingEmail, setSendingEmail] = useState(null);
@@ -329,6 +331,16 @@ function Admissions() {
           .update({ status: 'Accepted', application_id: app.id })
           .eq('id', existingClient.id);
       }
+
+      // "Accepted — Owes Balance": hold them off the waiting list until the past
+      // balance is paid. Staff can still add them to the waiting list by hand
+      // (the client profile warns first).
+      if (emailType === 'accept_owes') {
+        const { error: holdErr } = await supabase.from('clients')
+          .update({ waitlist_hold: 'past_balance' })
+          .eq('application_id', app.id);
+        if (holdErr) console.error('waitlist hold error:', holdErr);
+      }
     }
 
     // Update application status
@@ -503,8 +515,40 @@ function Admissions() {
     }
   };
 
+  // An application that has already been merged into an existing client profile
+  const MERGED_NOTE = 'Merged with existing client profile';
+  const isMerged = (app) => (app.notes || '').includes(MERGED_NOTE);
+  const mergedClientFor = (app) => clients.find(c => c.application_id === app.id) || null;
+
+  // Runs after BOTH Quick Merge and the Merge Wizard:
+  //  1. Returning client who is Accepted / Archived / Discharged -> back to Applied
+  //     (Active, Pending and Waiting List clients stay where they are)
+  //  2. The application stops asking to be merged (returning_merge flag removed,
+  //     a note is added), so the merge prompt goes away
+  //  3. Shows a "Merged" box with a button to open the client's profile
+  const afterMerge = async (app, existingClient) => {
+    let statusNote = '';
+    const { data: cur } = await supabase.from('clients').select('id, status, full_name').eq('id', existingClient.id).maybeSingle();
+    const curStatus = cur?.status || existingClient.status;
+    if (['Accepted', 'Archived', 'Discharged'].includes(curStatus)) {
+      const { error: stErr } = await supabase.from('clients').update({ status: 'Applied' }).eq('id', existingClient.id);
+      if (!stErr) statusNote = `Status changed from ${curStatus} to Applied.`;
+    }
+    const remainingFlags = (app.auto_flag || '').split(',').map(f => f.trim()).filter(f => f && f !== 'returning_merge');
+    const remainingReasons = (app.flag_reason || '').split(' | ').filter(r => r && !/^Returning client/i.test(r));
+    const stamp = new Date().toLocaleDateString('en-US');
+    await supabase.from('applications').update({
+      auto_flag: remainingFlags.length ? remainingFlags.join(',') : null,
+      flag_reason: remainingReasons.length ? remainingReasons.join(' | ') : null,
+      notes: [app.notes, `${MERGED_NOTE} (${cur?.full_name || existingClient.full_name || ''}) on ${stamp}.${statusNote ? ' ' + statusNote : ''}`].filter(Boolean).join('\n'),
+    }).eq('id', app.id);
+    setMergedInfo({ clientId: existingClient.id, name: cur?.full_name || existingClient.full_name || 'this client', statusNote });
+    bustCache();
+  };
+
   const findDuplicate = (app) => {
     if (app.status !== 'pending') return null;
+    if (isMerged(app)) return null; // already merged — no more duplicate prompt
 
     const firstLower = app.first_name?.toLowerCase().trim();
     const lastLower = app.last_name?.toLowerCase().trim();
@@ -582,9 +626,10 @@ function Admissions() {
         return;
       }
 
+      await afterMerge(app, existingClient);
       setMergeReturningModal(null);
-      fetchApplications();
-      fetchClients();
+      await fetchApplications(true);
+      await fetchClients();
     } catch (err) {
       console.error('Merge with Existing error:', err);
       alert('Error merging client: ' + (err.message || err));
@@ -676,7 +721,21 @@ function Admissions() {
           <button style={s.viewBtn} onClick={() => setExpanded(expanded === app.id ? null : app.id)}>
             {expanded === app.id ? 'Hide Application' : 'View Full Application'}
           </button>
-            {(app.auto_flag?.includes('returning_merge') || app.auto_flag?.includes('past_balance') || (duplicate && !duplicate.isApplication)) && app.status === 'pending' && (
+            {isMerged(app) && (() => {
+              const mc = mergedClientFor(app);
+              return (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '6px 12px', background: '#dcfce7', border: '1px solid #16a34a', borderRadius: '8px', color: '#16a34a', fontSize: '14px', fontWeight: '500' }}>
+                  ✓ Merged{mc ? ` with ${mc.first_name || ''} ${mc.last_name || ''}`.trimEnd() : ''}
+                  {mc && onOpenClient && (
+                    <button onClick={() => onOpenClient(mc.id)}
+                      style={{ background: '#16a34a', color: '#ffffff', border: 'none', borderRadius: '6px', padding: '3px 10px', fontSize: '13px', cursor: 'pointer', fontWeight: '600' }}>
+                      View Client
+                    </button>
+                  )}
+                </span>
+              );
+            })()}
+            {!isMerged(app) && (app.auto_flag?.includes('returning_merge') || app.auto_flag?.includes('past_balance') || (duplicate && !duplicate.isApplication)) && app.status === 'pending' && (
             <button style={{ padding: '7px 14px', background: '#dbeafe', border: '1px solid #2563eb', borderRadius: '8px', color: '#2563eb', fontSize: '14px', cursor: 'pointer', fontWeight: '500' }}
               onClick={async () => {
                 try {
@@ -1133,6 +1192,32 @@ function Admissions() {
         </div>
       )}
 
+      {/* Merged — success box with View Client */}
+      {mergedInfo && (
+        <div style={s.overlay} onClick={() => setMergedInfo(null)}>
+          <div style={{ ...s.modal, maxWidth: '440px' }} onClick={e => e.stopPropagation()}>
+            <h3 style={{ color: '#16a34a', margin: '0 0 8px 0', fontSize: '17px' }}>✓ Merged</h3>
+            <p style={{ color: '#3f3f46', fontSize: '14px', margin: '0 0 6px' }}>
+              The new application was merged into <strong>{mergedInfo.name}</strong>'s profile.
+            </p>
+            {mergedInfo.statusNote && <p style={{ color: '#2563eb', fontSize: '14px', margin: '0 0 6px' }}>{mergedInfo.statusNote}</p>}
+            <p style={{ color: '#6b7280', fontSize: '13px', margin: '0 0 18px' }}>The application stays here in Admissions for you to accept or deny.</p>
+            <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
+              <button onClick={() => setMergedInfo(null)}
+                style={{ padding: '8px 16px', background: 'transparent', border: '1px solid #b8b8bf', borderRadius: '8px', color: '#52525b', fontSize: '14px', cursor: 'pointer' }}>
+                Close
+              </button>
+              {onOpenClient && (
+                <button onClick={() => { const id = mergedInfo.clientId; setMergedInfo(null); onOpenClient(id); }}
+                  style={{ padding: '8px 16px', background: '#16a34a', border: 'none', borderRadius: '8px', color: '#ffffff', fontSize: '14px', cursor: 'pointer', fontWeight: '600' }}>
+                  View Client Profile →
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Merge Returning Client Modal */}
       {mergeReturningModal && !mergeWizardOpen && (
         <div style={s.overlay} onClick={() => setMergeReturningModal(null)}>
@@ -1195,10 +1280,11 @@ function Admissions() {
               application_id: mergeReturningModal.app.id,
             }).eq('id', mergeReturningModal.existingClient.id);
             if (error) { alert('Error merging: ' + error.message); setMerging(false); return; }
+            await afterMerge(mergeReturningModal.app, mergeReturningModal.existingClient);
             setMergeReturningModal(null);
             setMergeWizardOpen(false);
-            fetchApplications();
-            fetchClients();
+            await fetchApplications(true);
+            await fetchClients();
             setMerging(false);
           }}
         />

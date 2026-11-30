@@ -666,6 +666,7 @@ const memberships = allMemberships.filter(m => !houseConvIds.has(m.conversation_
 }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const [pendingClientId, setPendingClientId] = useState(null);
   const [cameFromHouses, setCameFromHouses] = useState(false);
+  const [cameFromAdmissions, setCameFromAdmissions] = useState(false);
   const [reopenHouseId, setReopenHouseId] = useState(null);
 
   const {
@@ -830,7 +831,16 @@ const memberships = allMemberships.filter(m => !houseConvIds.has(m.conversation_
         </div>
         <div style={styles.content}>
           {activePage === 'home' && <DashboardHome counts={counts} currentUser={user} />}
-          {activePage === 'admissions' && canSeeAdmissions && <Admissions />}
+          {activePage === 'admissions' && canSeeAdmissions && (
+            <Admissions
+              onOpenClient={(clientId) => {
+                setPendingClientId(clientId);
+                setCameFromHouses(false);
+                setCameFromAdmissions(true);
+                setActivePage('clients');
+              }}
+            />
+          )}
           {activePage === 'kinship' && canSeeKinship && <Kinship />}
           {activePage === 'waitinglist' && canSeeWaitingList && <WaitingList onOpenClient={(id) => setPendingClientId(id)} setActivePage={setActivePage} />}
           {activePage === 'clients' && (
@@ -838,6 +848,7 @@ const memberships = allMemberships.filter(m => !houseConvIds.has(m.conversation_
               pendingClientId={pendingClientId}
               onClientOpened={() => setPendingClientId(null)}
               onBackToHouses={cameFromHouses ? () => { setActivePage('houses'); setCameFromHouses(false); } : null}
+              onBackToAdmissions={cameFromAdmissions ? () => { setActivePage('admissions'); setCameFromAdmissions(false); } : null}
             />
           )}
           {activePage === 'houses' && (
@@ -847,6 +858,7 @@ const memberships = allMemberships.filter(m => !houseConvIds.has(m.conversation_
               onOpenClient={(clientId, houseId) => {
                 setPendingClientId(clientId);
                 setCameFromHouses(true);
+                setCameFromAdmissions(false);
                 setReopenHouseId(houseId || null);
                 setActivePage('clients');
               }}

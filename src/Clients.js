@@ -1576,7 +1576,7 @@ function StayPhotos({ clientId, stayId }) {
     </div>
   );
 }
-function Clients({ pendingClientId, onClientOpened, onBackToHouses }) {
+function Clients({ pendingClientId, onClientOpened, onBackToHouses, onBackToAdmissions }) {
   const { hasFullAccess, isHouseManagerRole, assignedHouseIds, user, isAdmin, fullName } = useUser();
 
   const [clients, setClients] = useState([]);
@@ -2094,7 +2094,17 @@ function Clients({ pendingClientId, onClientOpened, onBackToHouses }) {
     fetchClients(true);
   };
 
-  const openStatusModal = (client, newStatus) => {
+  const openStatusModal = async (client, newStatus) => {
+    // Accepted with a past balance: warn before putting them on the waiting list
+    // (staff can still go ahead).
+    if (newStatus === 'Waiting List' && client.waitlist_hold === 'past_balance') {
+      let owed = client.id === selected?.id ? clientBalance : null;
+      if (owed === null) {
+        const { data: b } = await supabase.from('client_balances').select('balance').eq('client_id', client.id).maybeSingle();
+        owed = b ? parseFloat(b.balance) || 0 : 0;
+      }
+      if (owed > 0.004 && !window.confirm(`${client.full_name || 'This client'} still owes a past balance of $${owed.toFixed(2)}.\n\nThey were accepted on the condition that it's paid before going on the waiting list.\n\nAdd them to the waiting list anyway?`)) return;
+    }
     setStatusModal({ client, newStatus });
     setStatusForm({ list_type: 'DOC Men', move_in_date: '', discharge_reason: '', discharge_notes: '', discharge_date: '', house_id: client.house_id || '', successful_discharge: '', graduate: false, ready_date: '', discharge_type: '', ua_at_discharge: '', two_week_notice: '', early_admission: false, not_allowed_back: false, needs_review_before_readmit: false, discharge_photos: [] });
   };
@@ -2120,6 +2130,7 @@ function Clients({ pendingClientId, onClientOpened, onBackToHouses }) {
         client_id: client.id,
       }]);
       if (wlError) { alert('Error adding to waiting list: ' + wlError.message); return; }
+      updates.waitlist_hold = null; // on the list now — no more past-balance hold
     }
 
     if (newStatus === 'Pending') {
@@ -2810,10 +2821,22 @@ function Clients({ pendingClientId, onClientOpened, onBackToHouses }) {
                     </select>
                   )}
                   {selected.sor_grant && <span style={{ ...st.badge, background: '#ffedd5', color: '#c2410c' }}>SOR grant</span>}
+                  {selected.waitlist_hold === 'past_balance' && selected.status !== 'Active' && clientBalance !== null && clientBalance > 0.004 && (
+                    <span style={{ ...st.badge, background: '#fee2e2', color: '#b22222', border: '1px solid #b22222' }}
+                      title="Accepted with a past balance — add to the waiting list once it is paid">
+                      Must pay past balance before waiting list — owes ${clientBalance.toFixed(2)}
+                    </span>
+                  )}
                   {selected.oud === 'Yes' && <span style={{ ...st.badge, background: '#dcfce7', color: '#16a34a' }}>OUD</span>}
                 </div>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                {onBackToAdmissions && (
+                  <button onClick={() => { setSelected(null); setEditingField(null); setEditingName(null); onBackToAdmissions(); }}
+                    style={{ background: 'transparent', border: '1px solid #b8b8bf', color: '#52525b', fontSize: '14px', padding: '5px 10px', borderRadius: '7px', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                    ← Admissions
+                  </button>
+                )}
                 {onBackToHouses && (
                   <button onClick={() => { setSelected(null); setEditingField(null); setEditingName(null); onBackToHouses(); }}
                     style={{ background: 'transparent', border: '1px solid #b8b8bf', color: '#52525b', fontSize: '14px', padding: '5px 10px', borderRadius: '7px', cursor: 'pointer', whiteSpace: 'nowrap' }}>
