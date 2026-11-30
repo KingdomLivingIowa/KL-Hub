@@ -372,7 +372,6 @@ export default function Reports() {
   const femaleAppsWeekItems = appsThisWeek.filter(a => a.gender === 'Female').sort(byCreated).map(appItem);
 
   const activeClients = clients.filter(c => c.status === 'Active');
-  const inProgram = activeClients.length + clients.filter(c => c.status === 'Pending').length;
   const totalBeds = houses.reduce((sum, h) => sum + (h.total_beds || 0), 0);
 
   const menWaitBreakdown = waitlistBreakdown(waitingList, WEEKLY_MEN_LISTS);
@@ -410,6 +409,37 @@ export default function Reports() {
       name: clientNameMap[c.id],
       detail: [fmtShortDate(c.start_date), houseNameMap[c.house_id]].filter(Boolean).join(' · '),
     }));
+
+  // ── Housed during the SELECTED week (not today's numbers) ───────────────
+  // A "stay" = move-in date → move-out date (no move-out = still living there).
+  // Comes from stay records plus each client's current/most recent stay.
+  const todayStr = new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD, local time
+  const staySpans = [];
+  stays.forEach(st => {
+    if ((st.discharge_reason || '').trim().toLowerCase() === 'did not move in') return;
+    const start = st.start_date || st.discharge_date;
+    if (!start) return;
+    staySpans.push({ id: st.client_id, start, end: st.discharge_date || null });
+  });
+  clients.forEach(c => {
+    if (!c.start_date || !actuallyMovedIn(c)) return;
+    const end = c.status === 'Active' ? (c.discharge_date || null) : (c.discharge_date || c.moved_out_date || c.start_date);
+    staySpans.push({ id: c.id, start: c.start_date, end });
+  });
+  // Anyone housed at ANY point during the week
+  const housedDuringWeek = new Set(staySpans
+    .filter(sp => sp.start <= week.end && (!sp.end || sp.end >= week.start))
+    .map(sp => sp.id));
+  // In a bed on the last day of the week (or today, for the current week)
+  const bedDay = week.end < todayStr ? week.end : (week.start <= todayStr ? todayStr : week.start);
+  const inBedsOnDay = new Set(staySpans
+    .filter(sp => sp.start <= bedDay && (!sp.end || sp.end > bedDay))
+    .map(sp => sp.id));
+  const isCurrentWeek = week.start <= todayStr && todayStr <= week.end;
+  // Pending (waiting to move in) can only be counted for the current week
+  const pendingNow = isCurrentWeek ? clients.filter(c => c.status === 'Pending').length : 0;
+  const inProgramWeek = housedDuringWeek.size + pendingNow;
+  const fmtBedDay = fmtShortDate(bedDay);
 
   // Every discharge is a stay record (client_stays), so a client discharged more than once
   // counts each time. "Did Not Move In" is NOT a discharge — it's counted on its own.
@@ -754,8 +784,9 @@ export default function Reports() {
             <WaitlistStatCard label="Women's Waiting List" breakdown={womenWaitBreakdown} accent="#db2777" />
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, marginBottom: 16 }}>
-            <StatCard label="Total in Program" value={inProgram} sub={`${totalBeds} beds total`} accent="#b22222" />
-            <StatCard label="People in Beds" value={activeClients.length} accent="#0d9488" />
+            <StatCard label="Total in Program" value={inProgramWeek}
+              sub={`Housed this week${pendingNow ? ` + ${pendingNow} pending` : ''} · ${totalBeds} beds total`} accent="#b22222" />
+            <StatCard label="People in Beds" value={inBedsOnDay.size} sub={`On ${fmtBedDay}`} accent="#0d9488" />
             <NameListStatCard label="Move Ins This Week" items={moveInsWeekItems} accent="#16a34a" emptyText="No move ins this week" />
             <NameListStatCard label="Not Employed & Not on Disability" items={notEmployedNoDisabilityItems} accent="#dc2626" emptyText="No active clients in this group"
               footnote={notEmployedNoAnswer > 0 ? `${notEmployedNoAnswer} other active client${notEmployedNoAnswer === 1 ? '' : 's'} not counted: missing a job or disability answer` : null} />
