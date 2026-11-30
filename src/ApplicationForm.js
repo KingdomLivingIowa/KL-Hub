@@ -91,7 +91,6 @@ function ApplicationForm() {
     if (step === 0) {
       if (!form.first_name) return 'First Name is required.';
       if (!form.last_name) return 'Last Name is required.';
-      if (!form.phone) return 'Phone Number is required.';
       if (!form.email) return 'Email is required.';
       if (!form.correspondence_contact) return 'Admission Correspondence Contact is required.';
       if (!form.date_of_birth) return 'Date of Birth is required.';
@@ -263,7 +262,7 @@ function ApplicationForm() {
 
             <Row label="First Name *"><Input value={form.first_name} onChange={v => set('first_name', v)} /></Row>
             <Row label="Last Name *"><Input value={form.last_name} onChange={v => set('last_name', v)} /></Row>
-            <Row label="Phone Number *"><Input value={form.phone} onChange={v => set('phone', v)} /></Row>
+            <Row label="Phone Number"><Input value={form.phone} onChange={v => set('phone', v)} /></Row>
             <Row label="Email *"><Input value={form.email} onChange={v => set('email', v)} type="email" /></Row>
             <Row label="Admission Correspondence Contact *">
               <p style={s.hint}>All application and admission updates are sent by email. If currently incarcerated or in treatment, provide the contact info for the person you'd like us to correspond with.</p>
