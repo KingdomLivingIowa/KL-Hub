@@ -190,7 +190,7 @@ function YearTable({ title, columns, rows }) {
   );
 }
 
-function WalkthroughsReport() {
+function WalkthroughsReport({ houseIds }) {
   const [walkthroughs, setWalkthroughs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filterHouse, setFilterHouse] = useState('all');
@@ -207,7 +207,10 @@ function WalkthroughsReport() {
     });
   }, []);
 
-  const filtered = filterHouse === 'all' ? walkthroughs : walkthroughs.filter(w => w.house_id === filterHouse);
+  // Only the houses in the selected program (houseIds = null means every house)
+  const programWalkthroughs = houseIds ? walkthroughs.filter(w => houseIds.includes(w.house_id)) : walkthroughs;
+  const programHouses = houseIds ? houses.filter(h => houseIds.includes(h.id)) : houses;
+  const filtered = filterHouse === 'all' ? programWalkthroughs : programWalkthroughs.filter(w => w.house_id === filterHouse);
 
   const resultBadge = (result) => {
     const map = {
@@ -233,7 +236,7 @@ function WalkthroughsReport() {
         <select value={filterHouse} onChange={e => setFilterHouse(e.target.value)}
           style={{ background: '#ffffff', border: '1px solid #b8b8bf', borderRadius: '8px', padding: '7px 12px', color: '#3f3f46', fontSize: '13px' }}>
           <option value="all">All Houses</option>
-          {houses.map(h => <option key={h.id} value={h.id}>{h.name}</option>)}
+          {programHouses.map(h => <option key={h.id} value={h.id}>{h.name}</option>)}
         </select>
       </div>
 
@@ -296,13 +299,17 @@ export default function Reports() {
   const [reportHouse, setReportHouse] = useState('combined');
   const [weekOffset, setWeekOffset] = useState(0);
 
-  const [clients, setClients] = useState([]);
-  const [stays, setStays] = useState([]);
-  const [payments, setPayments] = useState([]);
-  const [waitingList, setWaitingList] = useState([]);
-  const [houses, setHouses] = useState([]);
-  const [applications, setApplications] = useState([]);
-  const [maintenanceRequests, setMaintenanceRequests] = useState([]);
+  // Which program the numbers are for: 'kl' (KL Programs), 'kinship', or 'all'
+  const [programView, setProgramView] = useState('kl');
+  // Raw data for EVERY program — filtered by program below
+  const [allClients, setClients] = useState([]);
+  const [allStays, setStays] = useState([]);
+  const [allPayments, setPayments] = useState([]);
+  const [allWaitingList, setWaitingList] = useState([]);
+  const [allHouses, setHouses] = useState([]);
+  const [allApplications, setApplications] = useState([]);
+  const [allKinshipApps, setKinshipApps] = useState([]);
+  const [allMaintenance, setMaintenanceRequests] = useState([]);
   const [weeklyCheckIns, setWeeklyCheckIns] = useState([]);
 
   const fetchAll = useCallback(async () => {
@@ -332,7 +339,7 @@ export default function Reports() {
       }
       return { data: rows };
     };
-    const [clientsRes, staysRes, paymentsRes, waitingRes, housesRes, appsRes, maintRes, checkInsRes] = await Promise.all([
+    const [clientsRes, staysRes, paymentsRes, waitingRes, housesRes, appsRes, maintRes, checkInsRes, kinRes] = await Promise.all([
       fetchAllRows('clients', '*'),
       fetchAllRows('client_stays', '*'),
       fetchAllRows('payments', '*'),
@@ -341,6 +348,7 @@ export default function Reports() {
       fetchAllRows('applications', 'id, gender, created_at, status, first_name, last_name, full_name, date_of_birth, email, employment_status, on_disability'),
       fetchAllRows('maintenance_requests', '*'),
       fetchCheckIns(),
+      fetchAllRows('kinship_applications', 'id, created_at, status, primary_first_name, primary_last_name'),
     ]);
     setClients(clientsRes.data || []);
     setStays(staysRes.data || []);
@@ -350,10 +358,50 @@ export default function Reports() {
     setApplications(appsRes.data || []);
     setMaintenanceRequests(maintRes.data || []);
     setWeeklyCheckIns(checkInsRes.data || []);
+    setKinshipApps(kinRes.data || []);
     setLoading(false);
   }, []);
 
   useEffect(() => { fetchAll(); }, [fetchAll]);
+
+  // ── Program filter ──────────────────────────────────────────────────────────
+  // Each house is marked KL Programs or Kinship Program (houses.program).
+  // Clients, stays and payments belong to the program of their house.
+  const PROGRAM_LABELS = { kl: 'KL Programs', kinship: 'Kinship Program', all: 'All Programs' };
+  const houseProgram = (h) => ((h && h.program) || '').toLowerCase() === 'kinship' ? 'kinship' : 'kl';
+  const houseProgramById = {};
+  allHouses.forEach(h => { houseProgramById[h.id] = houseProgram(h); });
+  // A client's program: their current house, otherwise the house of their latest stay
+  const latestStayHouse = {};
+  allStays.forEach(st => {
+    if (!st.house_id) return;
+    const key = st.discharge_date || st.start_date || '';
+    const prev = latestStayHouse[st.client_id];
+    if (!prev || key > prev.key) latestStayHouse[st.client_id] = { key, house_id: st.house_id };
+  });
+  const clientProgramById = {};
+  allClients.forEach(c => {
+    const hid = c.house_id || latestStayHouse[c.id]?.house_id;
+    clientProgramById[c.id] = (hid && houseProgramById[hid]) || 'kl';
+  });
+  const inView = (prog) => programView === 'all' || prog === programView;
+  const houses = allHouses.filter(h => inView(houseProgram(h)));
+  const clients = allClients.filter(c => inView(clientProgramById[c.id] || 'kl'));
+  const stays = allStays.filter(st => inView(
+    (st.house_id && houseProgramById[st.house_id]) || clientProgramById[st.client_id] || 'kl'));
+  const payments = allPayments.filter(p => inView(clientProgramById[p.client_id] || 'kl'));
+  const maintenanceRequests = allMaintenance.filter(r => inView((r.house_id && houseProgramById[r.house_id]) || 'kl'));
+  // Waiting lists (DOC / Community / Treatment) are KL Programs lists
+  const waitingList = programView === 'kinship' ? [] : allWaitingList;
+  // Applicants: Admissions = KL Programs, Keys to Kinship = Kinship Program
+  const kinshipAsApps = allKinshipApps.map(k => ({
+    id: k.id, created_at: k.created_at, status: k.status, gender: 'Kinship',
+    full_name: `${k.primary_first_name || ''} ${k.primary_last_name || ''}`.trim(),
+  }));
+  const applications = programView === 'kl' ? allApplications
+    : programView === 'kinship' ? kinshipAsApps
+    : [...allApplications, ...kinshipAsApps];
+  const programHouseIds = houses.map(h => h.id);
 
   // ── Weekly ─────────────────────────────────────────────────────────────────
   const week = getWeekRange(weekOffset);
@@ -370,6 +418,7 @@ export default function Reports() {
   const byCreated = (a, b) => (a.created_at || '').localeCompare(b.created_at || '');
   const maleAppsWeekItems = appsThisWeek.filter(a => a.gender === 'Male').sort(byCreated).map(appItem);
   const femaleAppsWeekItems = appsThisWeek.filter(a => a.gender === 'Female').sort(byCreated).map(appItem);
+  const kinshipAppsWeekItems = appsThisWeek.filter(a => a.gender === 'Kinship').sort(byCreated).map(appItem);
 
   const activeClients = clients.filter(c => c.status === 'Active');
   const totalBeds = houses.reduce((sum, h) => sum + (h.total_beds || 0), 0);
@@ -478,7 +527,7 @@ export default function Reports() {
   const appsByNameDob = {};
   const appsByEmail = {};
   const newer = (a, b) => (!b || (a.created_at || '') > (b.created_at || '')) ? a : b;
-  applications.forEach(a => {
+  allApplications.forEach(a => {
     appById[a.id] = a;
     const nk = `${(a.first_name || '').trim().toLowerCase()}|${(a.last_name || '').trim().toLowerCase()}|${a.date_of_birth || ''}`;
     if (a.date_of_birth) appsByNameDob[nk] = newer(a, appsByNameDob[nk]);
@@ -616,7 +665,7 @@ export default function Reports() {
   if (loading) return <div style={{ padding: 32, color: '#52525b', fontSize: 14 }}>Loading reports...</div>;
 
   const generateReportPDF = () => {
-        const title = { weekly: 'Weekly Overview', monthly: 'Monthly Report', yearly: 'Year-by-Year', levels: 'Levels Report', maintenance: 'Maintenance Report', walkthroughs: 'Walkthroughs Report' }[activeTab] || 'Report';
+        const title = ({ weekly: 'Weekly Overview', monthly: 'Monthly Report', yearly: 'Year-by-Year', levels: 'Levels Report', maintenance: 'Maintenance Report', walkthroughs: 'Walkthroughs Report' }[activeTab] || 'Report') + ' — ' + PROGRAM_LABELS[programView];
     const date = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
     const el = document.getElementById('report-content');
     if (!el) return;
@@ -742,6 +791,22 @@ export default function Reports() {
 
   return (
     <div style={{ fontFamily: "'Inter', 'system-ui', sans-serif" }}>
+      {/* Program switch — every tab below shows numbers for this program */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 18, flexWrap: 'wrap' }}>
+        <span style={{ fontSize: 12, color: '#52525b', textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 600 }}>Program</span>
+        <div style={{ display: 'inline-flex', border: '1px solid #b8b8bf', borderRadius: 10, overflow: 'hidden' }}>
+          {['kl', 'kinship', 'all'].map(p => (
+            <button key={p} onClick={() => setProgramView(p)}
+              style={{ padding: '8px 18px', border: 'none', borderRight: p !== 'all' ? '1px solid #b8b8bf' : 'none', cursor: 'pointer', fontSize: 14,
+                background: programView === p ? '#b22222' : '#ffffff', color: programView === p ? '#ffffff' : '#3f3f46', fontWeight: programView === p ? 600 : 400 }}>
+              {PROGRAM_LABELS[p]}
+            </button>
+          ))}
+        </div>
+        {programView === 'kinship' && houses.length === 0 && (
+          <span style={{ fontSize: 13, color: '#b45309' }}>No houses are marked Kinship Program yet — set it in Houses → edit house.</span>
+        )}
+      </div>
       <div style={{ display: 'flex', gap: 8, marginBottom: 28, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button style={tabBtn('weekly')} onClick={() => setActiveTab('weekly')}>Weekly Overview</button>
@@ -778,10 +843,11 @@ export default function Reports() {
             )}
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, marginBottom: 16 }}>
-            <NameListStatCard label="Male Applicants" items={maleAppsWeekItems} accent="#2563eb" emptyText="No male applicants this week" />
-            <NameListStatCard label="Female Applicants" items={femaleAppsWeekItems} accent="#db2777" emptyText="No female applicants this week" />
-            <WaitlistStatCard label="Men's Waiting List" breakdown={menWaitBreakdown} accent="#2563eb" />
-            <WaitlistStatCard label="Women's Waiting List" breakdown={womenWaitBreakdown} accent="#db2777" />
+            {programView !== 'kinship' && <NameListStatCard label="Male Applicants" items={maleAppsWeekItems} accent="#2563eb" emptyText="No male applicants this week" />}
+            {programView !== 'kinship' && <NameListStatCard label="Female Applicants" items={femaleAppsWeekItems} accent="#db2777" emptyText="No female applicants this week" />}
+            {programView !== 'kl' && <NameListStatCard label="Kinship Applicants" items={kinshipAppsWeekItems} accent="#7c3aed" emptyText="No Kinship applicants this week" />}
+            {programView !== 'kinship' && <WaitlistStatCard label="Men's Waiting List" breakdown={menWaitBreakdown} accent="#2563eb" />}
+            {programView !== 'kinship' && <WaitlistStatCard label="Women's Waiting List" breakdown={womenWaitBreakdown} accent="#db2777" />}
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, marginBottom: 16 }}>
             <StatCard label="Total in Program" value={inProgramWeek}
@@ -914,7 +980,7 @@ export default function Reports() {
         <MaintenanceReport maintenanceRequests={maintenanceRequests} />
       )}
       {activeTab === 'walkthroughs' && (
-        <WalkthroughsReport />
+        <WalkthroughsReport houseIds={programView === 'all' ? null : programHouseIds} />
       )}
     </div>
       </div>

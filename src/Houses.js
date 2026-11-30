@@ -2,14 +2,6 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from './supabaseClient';
 import { useUser } from './UserContext';
 import { HouseCalendarTab } from './Calendars';
-import { entryPhotoList, uploadTimelinePhotos, TimelinePhotoPicker, TimelinePhotoStrip } from './timelinePhotos';
-
-// Timeline backdating — only admin and upper management see the date picker.
-// Returns the value for a <input type="datetime-local"> set to right now (local time).
-const nowLocalInput = () => {
-  const d = new Date();
-  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-};
 
 // Balances are added up in the database (client_balances view) — one row per client.
 // Asked for in chunks so long client lists don't hit request-size or 1,000-row limits.
@@ -240,7 +232,7 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
   const [allResidents, setAllResidents] = useState([]);
   const [editingNotes, setEditingNotes] = useState({});
   const [form, setForm] = useState({
-    name: '', address: '', city: '', zip: '', type: 'Men',
+    name: '', address: '', city: '', zip: '', type: 'Men', program: 'KL Programs',
     total_beds: '', house_manager: '', phone: '', notes: '',
   });
   const [moveInModal, setMoveInModal] = useState(null);
@@ -613,11 +605,11 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
     if (!form.total_beds) { alert('Number of beds is required.'); return; }
     const { error } = await supabase.from('houses').insert([{
       name: form.name, address: form.address || null, city: form.city || null,
-      zip: form.zip || null, type: form.type, total_beds: parseInt(form.total_beds),
+      zip: form.zip || null, type: form.type, program: form.program || 'KL Programs', total_beds: parseInt(form.total_beds),
       house_manager: form.house_manager || null, phone: form.phone || null, notes: form.notes || null,
     }]);
     if (error) { alert('Error: ' + error.message); return; }
-    setForm({ name: '', address: '', city: '', zip: '', type: 'Men', total_beds: '', house_manager: '', phone: '', notes: '' });
+    setForm({ name: '', address: '', city: '', zip: '', type: 'Men', program: 'KL Programs', total_beds: '', house_manager: '', phone: '', notes: '' });
     setShowAdd(false);
     loadAllData(true);
   };
@@ -631,6 +623,7 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
       city: houseEditForm.city || null,
       zip: houseEditForm.zip || null,
       type: houseEditForm.type,
+      program: houseEditForm.program || 'KL Programs',
       total_beds: parseInt(houseEditForm.total_beds) || selected.total_beds,
       house_manager: houseEditForm.house_manager || null,
       phone: houseEditForm.phone || null,
@@ -676,19 +669,6 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
     const resData = Object.entries(residentChecks).map(([id, v]) => ({ id, name: v.name, value: v.value }));
     if ((entryType === 'House Check-In' || entryType === 'Batch UA') && resData.every(r => !r.value)) { alert('Please fill in at least one resident.'); return; }
     if (entryType === 'Event Attendance' && resData.every(r => r.value !== 'Attended')) { alert('Please select at least one resident.'); return; }
-    // Backdating: only admin / upper management, never in the future
-    let backdateIso = null;
-    if (hasFullAccess && entryForm.backdate_at) {
-      const d = new Date(entryForm.backdate_at);
-      if (isNaN(d.getTime())) { alert('Invalid date/time.'); return; }
-      if (d.getTime() > Date.now() + 60000) { alert('Entry date cannot be in the future.'); return; }
-      backdateIso = d.toISOString();
-    }
-    let photoUrls = [];
-    if ((entryForm.photos || []).length > 0) {
-      try { photoUrls = await uploadTimelinePhotos(`houses/${selected.id}`, entryForm.photos); }
-      catch (err) { alert('Photo upload failed: ' + err.message); return; }
-    }
     let reflectionData = null;
     // eslint-disable-next-line no-unused-vars
 const { error: insertError } = await supabase.from('house_timeline').insert([{
@@ -700,8 +680,6 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
       reflection_data: reflectionData,
       inspection_result: entryType === 'House Inspection' ? entryForm.inspection_result : null,
       maintenance_status: null,
-      photo_urls: photoUrls.length ? photoUrls : null,
-      ...(backdateIso ? { created_at: backdateIso } : {}),
     }]);
 
     // If Maintenance Request, also create in maintenance_requests table
@@ -759,7 +737,6 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
             author: entryForm.author, notes: entryForm.notes || null,
             event_name: entryType === 'Event Attendance' ? entryForm.event_name : res.value,
             source: 'house',
-            ...(backdateIso ? { created_at: backdateIso } : {}),
           }]);
         }
       }
@@ -911,6 +888,7 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
           <div style={s.grid2}>
             <div><label style={s.label}>House Name *</label><input value={form.name} onChange={e => set('name', e.target.value)} style={s.input} /></div>
             <div><label style={s.label}>Type</label><select value={form.type} onChange={e => set('type', e.target.value)} style={s.input}><option>Men</option><option>Women</option></select></div>
+            <div><label style={s.label}>Program</label><select value={form.program} onChange={e => set('program', e.target.value)} style={s.input}><option value="KL Programs">KL Programs</option><option value="Kinship">Kinship Program</option></select></div>
             <div><label style={s.label}>Address</label><input value={form.address} onChange={e => set('address', e.target.value)} style={s.input} /></div>
             <div><label style={s.label}>City</label><input value={form.city} onChange={e => set('city', e.target.value)} style={s.input} /></div>
             <div><label style={s.label}>Zip</label><input value={form.zip} onChange={e => set('zip', e.target.value)} style={s.input} /></div>
@@ -940,7 +918,10 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
                         <p style={s.houseName}>{highlight(house.name)}</p>
                         <p style={s.houseAddress}>{highlight(house.address)}{house.city ? <>, {highlight(house.city)}</> : ''}</p>
                       </div>
-                      <span style={{ ...s.typeBadge, background: houseTypeBadgeColor(house.type).bg, color: houseTypeBadgeColor(house.type).color }}>{house.type}</span>
+                      <span style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+                        <span style={{ ...s.typeBadge, background: houseTypeBadgeColor(house.type).bg, color: houseTypeBadgeColor(house.type).color }}>{house.type}</span>
+                        {(house.program || '').toLowerCase() === 'kinship' && <span style={{ ...s.typeBadge, background: '#ede9fe', color: '#7c3aed' }}>Kinship</span>}
+                      </span>
                     </div>
                     <div style={s.bedBar}><div style={s.bedBarFill(house)} /></div>
                     <div style={s.houseStats}>
@@ -999,7 +980,10 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
                   <div key={house.id} style={s.houseGroup}>
                     <div style={s.houseGroupHeader}>
                       <span style={s.houseGroupName}>{highlight(house.name)}</span>
-                      <span style={{ ...s.typeBadge, background: houseTypeBadgeColor(house.type).bg, color: houseTypeBadgeColor(house.type).color }}>{house.type}</span>
+                      <span style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+                        <span style={{ ...s.typeBadge, background: houseTypeBadgeColor(house.type).bg, color: houseTypeBadgeColor(house.type).color }}>{house.type}</span>
+                        {(house.program || '').toLowerCase() === 'kinship' && <span style={{ ...s.typeBadge, background: '#ede9fe', color: '#7c3aed' }}>Kinship</span>}
+                      </span>
                       {(() => {
                         const open = Math.max((house.total_beds || 0) - (house.occupied_beds || 0) - (house.pending_count || 0), 0);
                         return (
@@ -1096,6 +1080,7 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
                 <p style={s.modalSub}>{selected.address}{selected.city ? `, ${selected.city}` : ''}{selected.zip ? ` ${selected.zip}` : ''}</p>
                 <div style={{ display: 'flex', gap: '8px', marginTop: '6px', flexWrap: 'wrap' }}>
                   <span style={{ ...s.typeBadge, background: houseTypeBadgeColor(selected.type).bg, color: houseTypeBadgeColor(selected.type).color }}>{selected.type}</span>
+                  {(selected.program || '').toLowerCase() === 'kinship' && <span style={{ ...s.typeBadge, background: '#ede9fe', color: '#7c3aed' }}>Kinship Program</span>}
                   <span style={{ ...s.typeBadge, background: '#f3e8ff', color: '#9333ea' }}>{selected.occupied_beds || 0} active</span>
                   <span style={{ ...s.typeBadge, background: '#ffedd5', color: '#ca8a04' }}>{selected.pending_count || 0} pending</span>
                   <span style={{ ...s.typeBadge, background: '#dcfce7', color: '#16a34a' }}>{(selected.total_beds || 0) - (selected.occupied_beds || 0) - (selected.pending_count || 0)} available</span>
@@ -1104,7 +1089,7 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
                 </div>
               </div>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                <button onClick={() => { setHouseEditForm({ name: selected.name || '', address: selected.address || '', city: selected.city || '', zip: selected.zip || '', type: selected.type, total_beds: selected.total_beds, house_manager: selected.house_manager || '', phone: selected.phone || '', door_code: selected.door_code || '' }); setEditingHouse(true); }}
+                <button onClick={() => { setHouseEditForm({ name: selected.name || '', address: selected.address || '', city: selected.city || '', zip: selected.zip || '', type: selected.type, program: selected.program || 'KL Programs', total_beds: selected.total_beds, house_manager: selected.house_manager || '', phone: selected.phone || '', door_code: selected.door_code || '' }); setEditingHouse(true); }}
                   style={{ background: '#f7f7f9', border: '1px solid #c9c9cf', color: '#52525b', padding: '6px 14px', borderRadius: '8px', fontSize: '13px', cursor: 'pointer' }}>
                   ✏ Edit House
                 </button>
@@ -1147,6 +1132,14 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
                       <option value="Men">Men</option>
                       <option value="Women">Women</option>
                       <option value="Co-ed">Co-ed</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ color: '#52525b', fontSize: '12px', display: 'block', marginBottom: '4px' }}>Program (for Reports)</label>
+                    <select value={houseEditForm.program || 'KL Programs'} onChange={e => setHouseEditForm(p => ({ ...p, program: e.target.value }))}
+                      style={{ width: '100%', background: '#f7f7f9', border: '1px solid #b8b8bf', borderRadius: '8px', padding: '8px 10px', color: '#18181b', fontSize: '14px' }}>
+                      <option value="KL Programs">KL Programs</option>
+                      <option value="Kinship">Kinship Program</option>
                     </select>
                   </div>
                   <div>
@@ -1404,19 +1397,10 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
                         <label style={s.label}>Author</label>
                         <input value={entryForm.author} readOnly style={{ ...s.input, opacity: 0.7, cursor: 'not-allowed' }} />
                       </div>
-                      {hasFullAccess && (
-                        <div style={{ marginBottom: '12px' }}>
-                          <label style={s.label}>Date &amp; time (optional — backdate)</label>
-                          <input type="datetime-local" value={entryForm.backdate_at || ''} max={nowLocalInput()}
-                            onChange={e => setEntryForm(p => ({ ...p, backdate_at: e.target.value }))} style={s.input} />
-                          <p style={{ color: '#71717a', fontSize: '12px', margin: '4px 0 0 0' }}>Leave blank to use right now. Only admin and upper management can backdate.</p>
-                        </div>
-                      )}
                       <div style={{ marginBottom: '12px' }}>
                         <label style={s.label}>{entryType === 'Weekly Reflection' ? 'Additional notes (optional)' : 'Notes'}</label>
                         <textarea value={entryForm.notes} onChange={e => setEntryForm(p => ({ ...p, notes: e.target.value }))} style={{ ...s.input, resize: 'vertical' }} rows={3} placeholder="Add any notes..." />
                       </div>
-                      <TimelinePhotoPicker photos={entryForm.photos} onChange={photos => setEntryForm(p => ({ ...p, photos }))} labelStyle={s.label} />
                       <button onClick={saveEntry} style={s.saveBtn}>Save Entry</button>
                     </div>
                   )}
@@ -1482,7 +1466,6 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
                             ? <HouseWeeklyReflectionCard entry={entry} />
                             : entry.notes && <p style={{ color: '#52525b', fontSize: '14px', margin: '6px 0 0 0', lineHeight: '1.5' }}>{entry.notes}</p>
                           }
-                          <TimelinePhotoStrip urls={entryPhotoList(entry)} />
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px' }}>
                             <span style={{ color: '#52525b', fontSize: '14px' }}>By {entry.author}</span>
                           </div>
