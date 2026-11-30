@@ -62,8 +62,20 @@ function getMonthBounds(ym) {
 const WEEKLY_MEN_LISTS = ['DOC Men', 'Community Men', 'Treatment Men'];
 const WEEKLY_WOMEN_LISTS = ['DOC Women', 'Community Women', 'Treatment Women'];
 
-function waitlistBreakdown(waitingList, lists) {
-  const waiting = waitingList.filter(w => w.status === 'waiting' && lists.includes(w.list_type));
+// Was this person on the waiting list on a given day (YYYY-MM-DD)?
+// Added on/before that day, and either still waiting or taken off AFTER that day.
+// (removed_at is recorded automatically when someone is taken off a list.)
+const localDay = (iso) => (iso ? new Date(iso).toLocaleDateString('en-CA') : null);
+function onListOn(w, day) {
+  const added = localDay(w.created_at);
+  if (!added || added > day) return false;
+  if (w.status === 'waiting') return true;
+  const removed = localDay(w.removed_at);
+  return !!removed && removed > day;
+}
+
+function waitlistBreakdown(waitingList, lists, day) {
+  const waiting = waitingList.filter(w => lists.includes(w.list_type) && onListOn(w, day));
   return {
     total: waiting.length,
     DOC: waiting.filter(w => w.list_type?.startsWith('DOC')).length,
@@ -420,11 +432,13 @@ export default function Reports() {
   const femaleAppsWeekItems = appsThisWeek.filter(a => a.gender === 'Female').sort(byCreated).map(appItem);
   const kinshipAppsWeekItems = appsThisWeek.filter(a => a.gender === 'Kinship').sort(byCreated).map(appItem);
 
-  const activeClients = clients.filter(c => c.status === 'Active');
   const totalBeds = houses.reduce((sum, h) => sum + (h.total_beds || 0), 0);
 
-  const menWaitBreakdown = waitlistBreakdown(waitingList, WEEKLY_MEN_LISTS);
-  const womenWaitBreakdown = waitlistBreakdown(waitingList, WEEKLY_WOMEN_LISTS);
+  // Waiting lists as they were on the last day of the selected week (or today, for this week)
+  const wlToday = new Date().toLocaleDateString('en-CA');
+  const wlDay = week.end < wlToday ? week.end : wlToday;
+  const menWaitBreakdown = waitlistBreakdown(waitingList, WEEKLY_MEN_LISTS, wlDay);
+  const womenWaitBreakdown = waitlistBreakdown(waitingList, WEEKLY_WOMEN_LISTS, wlDay);
 
   const clientNameMap = {};
   clients.forEach(c => { clientNameMap[c.id] = (c.full_name || `${c.first_name || ''} ${c.last_name || ''}`).trim() || 'Unknown'; });
@@ -468,12 +482,12 @@ export default function Reports() {
     if ((st.discharge_reason || '').trim().toLowerCase() === 'did not move in') return;
     const start = st.start_date || st.discharge_date;
     if (!start) return;
-    staySpans.push({ id: st.client_id, start, end: st.discharge_date || null });
+    staySpans.push({ id: st.client_id, start, end: st.discharge_date || null, house_id: st.house_id || null });
   });
   clients.forEach(c => {
     if (!c.start_date || !actuallyMovedIn(c)) return;
     const end = c.status === 'Active' ? (c.discharge_date || null) : (c.discharge_date || c.moved_out_date || c.start_date);
-    staySpans.push({ id: c.id, start: c.start_date, end });
+    staySpans.push({ id: c.id, start: c.start_date, end, house_id: c.house_id || null });
   });
   // Anyone housed at ANY point during the week
   const housedDuringWeek = new Set(staySpans
@@ -484,6 +498,11 @@ export default function Reports() {
   const inBedsOnDay = new Set(staySpans
     .filter(sp => sp.start <= bedDay && (!sp.end || sp.end > bedDay))
     .map(sp => sp.id));
+  // Which house each of them was in on that day
+  const houseOnBedDay = {};
+  staySpans.forEach(sp => {
+    if (sp.start <= bedDay && (!sp.end || sp.end > bedDay) && sp.house_id) houseOnBedDay[sp.id] = sp.house_id;
+  });
   const isCurrentWeek = week.start <= todayStr && todayStr <= week.end;
   // Pending (waiting to move in) can only be counted for the current week
   const pendingNow = isCurrentWeek ? clients.filter(c => c.status === 'Pending').length : 0;
@@ -513,13 +532,15 @@ export default function Reports() {
   const byDischarge = (a, b) => (a.discharge_date || '').localeCompare(b.discharge_date || '');
   const dischargedThisWeekItems = [...dischargedThisWeek].sort(byDischarge).map(stayItem);
   const successfulDischargesWeekItems = dischargedThisWeek.filter(isSuccessful).sort(byDischarge).map(stayItem);
-  // ── Active clients NOT employed and NOT on disability ──────────────────────
+  // ── Clients in a bed that week, NOT employed and NOT on disability ──────────────────────
   // Employment: latest Weekly Check-In answer, otherwise their application's
   // Employment Status, otherwise "Employment: ..." from the Sobriety Hub import notes.
   // Disability: "On Disability?" from their application (must be marked No).
   const latestCheckIn = {};
   weeklyCheckIns.forEach(w => {
     if (w.checkin_employed === null || w.checkin_employed === undefined) return;
+    // Only check-ins up to the end of the selected week (or today)
+    if (w.created_at && new Date(w.created_at).toLocaleDateString('en-CA') > bedDay) return;
     const prev = latestCheckIn[w.client_id];
     if (!prev || (w.created_at || '') > (prev.created_at || '')) latestCheckIn[w.client_id] = w;
   });
@@ -555,14 +576,15 @@ export default function Reports() {
     return null;
   };
   let noAnswerCount = 0;
-  const notEmployedNoDisabilityItems = activeClients
+  // Everyone in a bed on the last day of the selected week (or today, for this week)
+  const notEmployedNoDisabilityItems = clients.filter(c => inBedsOnDay.has(c.id))
     .map(c => {
       const app = findApp(c);
       const emp = employmentInfo(c, app);
       const dis = (app?.on_disability || '').trim().toLowerCase();
       if (emp?.employed || dis === 'yes') return null;   // employed, or on disability
       if (!emp || dis !== 'no') { noAnswerCount += 1; return null; } // could qualify, but an answer is missing
-      return { key: c.id, name: clientNameMap[c.id], detail: [houseNameMap[c.house_id], emp.source].filter(Boolean).join(' · ') };
+      return { key: c.id, name: clientNameMap[c.id], detail: [houseNameMap[houseOnBedDay[c.id] || c.house_id], emp.source].filter(Boolean).join(' · ') };
     })
     .filter(Boolean)
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -631,9 +653,11 @@ export default function Reports() {
   const menGraduatesMonth = graduatesMonth.filter(s => clientGenderMap[s.client_id] === 'Male').length;
   const womenGraduatesMonth = graduatesMonth.filter(s => clientGenderMap[s.client_id] === 'Female').length;
 
-  const menWaitList = waitingList.filter(w => w.status === 'waiting' && w.list_type?.includes('Men')).length;
-  const womenWaitList = waitingList.filter(w => w.status === 'waiting' && w.list_type?.includes('Women')).length;
-  const totalWaitList = waitingList.filter(w => w.status === 'waiting').length;
+  // Waiting lists as they were on the last day of the selected month (or today, for this month)
+  const wlMonthDay = mEnd < wlToday ? mEnd : wlToday;
+  const menWaitList = waitingList.filter(w => w.list_type?.includes('Men') && onListOn(w, wlMonthDay)).length;
+  const womenWaitList = waitingList.filter(w => w.list_type?.includes('Women') && onListOn(w, wlMonthDay)).length;
+  const totalWaitList = waitingList.filter(w => onListOn(w, wlMonthDay)).length;
   const waitListCount = reportHouse === 'combined' ? totalWaitList : reportHouse === 'men' ? menWaitList : womenWaitList;
 
   const menStaysMonth = staysExitedThisMonth.filter(s => clientGenderMap[s.client_id] === 'Male');
@@ -854,8 +878,8 @@ export default function Reports() {
               sub={`Housed this week${pendingNow ? ` + ${pendingNow} pending` : ''} · ${totalBeds} beds total`} accent="#b22222" />
             <StatCard label="People in Beds" value={inBedsOnDay.size} sub={`On ${fmtBedDay}`} accent="#0d9488" />
             <NameListStatCard label="Move Ins This Week" items={moveInsWeekItems} accent="#16a34a" emptyText="No move ins this week" />
-            <NameListStatCard label="Not Employed & Not on Disability" items={notEmployedNoDisabilityItems} accent="#dc2626" emptyText="No active clients in this group"
-              footnote={notEmployedNoAnswer > 0 ? `${notEmployedNoAnswer} other active client${notEmployedNoAnswer === 1 ? '' : 's'} not counted: missing a job or disability answer` : null} />
+            <NameListStatCard label="Not Employed & Not on Disability" items={notEmployedNoDisabilityItems} accent="#dc2626" emptyText="No one in this group this week"
+              footnote={notEmployedNoAnswer > 0 ? `${notEmployedNoAnswer} other resident${notEmployedNoAnswer === 1 ? '' : 's'} not counted: missing a job or disability answer` : null} />
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, marginBottom: 28 }}>
             <NameListStatCard label="Discharges This Week" items={dischargedThisWeekItems} accent="#b45309" emptyText="No discharges this week" />
