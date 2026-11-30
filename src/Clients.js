@@ -6,6 +6,7 @@ import { ClientLevelProgress } from './LevelRequirements';
 import klLogo from './kingdom-living-logo.jpg';
 import ClientPayments from './ClientPayments';
 import { sendHouseNotification, NOTIF_TYPES } from './notifications';
+import { entryPhotoList, uploadTimelinePhotos, TimelinePhotoPicker, TimelinePhotoStrip } from './timelinePhotos';
 
 const PAGE_SIZE = 25;
 const TIMELINE_PAGE_SIZE = 50;
@@ -1155,17 +1156,8 @@ function splitPhotoNotes(notes) {
   return { text: text || null, extras };
 }
 
-function EntryPhotos({ photoUrl, extras, onOpen }) {
-  const urls = [photoUrl, ...(extras || [])].filter(Boolean);
-  if (urls.length === 0) return null;
-  return (
-    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
-      {urls.map(u => (
-        <img key={u} src={u} alt="" onClick={() => onOpen(u)}
-          style={{ width: '120px', height: '120px', objectFit: 'cover', borderRadius: '8px', border: '1px solid #b8b8bf', cursor: 'pointer' }} />
-      ))}
-    </div>
-  );
+function EntryPhotos({ urls, onOpen }) {
+  return <TimelinePhotoStrip urls={urls} onOpen={onOpen} />;
 }
 
 function WeeklyCheckInCard({ entry }) {
@@ -2327,14 +2319,10 @@ function Clients({ pendingClientId, onClientOpened, onBackToHouses }) {
         win: sanitizeText(entryForm.reflection_win), goals: sanitizeText(entryForm.reflection_goals),
       });
     }
-    let photoUrl = null;
-    if (entryForm.photo_file) {
-      const ext = entryForm.photo_file.name.split('.').pop();
-      const path = `${selected.id}/${Date.now()}.${ext}`;
-      const { error: uploadErr } = await supabase.storage.from('timeline-photos').upload(path, entryForm.photo_file, { upsert: true });
-      if (uploadErr) { alert('Photo upload failed: ' + uploadErr.message); return; }
-      const { data: urlData } = supabase.storage.from('timeline-photos').getPublicUrl(path);
-      photoUrl = urlData.publicUrl;
+    let photoUrls = [];
+    if ((entryForm.photos || []).length > 0) {
+      try { photoUrls = await uploadTimelinePhotos(selected.id, entryForm.photos); }
+      catch (err) { alert('Photo upload failed: ' + err.message); return; }
     }
     const { error } = await supabase.from('client_timeline').insert([{
       client_id: selected.id, entry_type: entryType, author: sanitizeText(entryForm.author),
@@ -2346,7 +2334,8 @@ function Clients({ pendingClientId, onClientOpened, onBackToHouses }) {
       reflection_data: reflectionData,
       latitude: entryForm.latitude ? parseFloat(entryForm.latitude) : null,
       longitude: entryForm.longitude ? parseFloat(entryForm.longitude) : null,
-      photo_url: photoUrl,
+      photo_url: photoUrls[0] || null,
+      photo_urls: photoUrls.length ? photoUrls : null,
       source: 'staff',
       checkin_meetings: entryType === 'Weekly Check-In' && entryForm.wci_meetings !== '' ? parseInt(entryForm.wci_meetings) : null,
       checkin_sponsor_contacts: entryType === 'Weekly Check-In' && entryForm.wci_sponsor_contacts !== '' ? parseInt(entryForm.wci_sponsor_contacts) : null,
@@ -2389,7 +2378,7 @@ function Clients({ pendingClientId, onClientOpened, onBackToHouses }) {
     }
 
     setShowAddEntry(false);
-    setEntryForm({ author: fullName || user?.email || '', notes: '', severity: 'Low', meeting_name: '', chore_name: '', chore_status: 'Completed', mood_value: '5', ua_result: 'Negative', checkin_status: 'Here', latitude: '', longitude: '', pinDropped: false, reflection_mood: '5', reflection_challenge: '', reflection_win: '', reflection_goals: '', photo_file: null, photo_preview: null, wci_meetings: '', wci_sponsor_contacts: '', wci_step: '', wci_chore: '', wci_chore_completed: '', wci_employed: '', wci_employer: '', wci_payment_plan: '', wci_reflection: '' });
+    setEntryForm({ author: fullName || user?.email || '', notes: '', severity: 'Low', meeting_name: '', chore_name: '', chore_status: 'Completed', mood_value: '5', ua_result: 'Negative', checkin_status: 'Here', latitude: '', longitude: '', pinDropped: false, reflection_mood: '5', reflection_challenge: '', reflection_win: '', reflection_goals: '', photos: [], wci_meetings: '', wci_sponsor_contacts: '', wci_step: '', wci_chore: '', wci_chore_completed: '', wci_employed: '', wci_employer: '', wci_payment_plan: '', wci_reflection: '' });
     setEntryType('General Note');
     fetchTimeline(selected.id);
     fetchFullHistory(selected.id);
@@ -3045,7 +3034,7 @@ function Clients({ pendingClientId, onClientOpened, onBackToHouses }) {
                                 <span style={{ color: '#52525b', fontSize: '14px', flexShrink: 0 }}>{formatDateShort(ua.created_at)}</span>
                               </div>
                               {uaPhotos.text && <p style={{ color: '#4b5563', fontSize: '14px', margin: '6px 0 0 0', lineHeight: '1.4', wordBreak: 'break-word' }}>{uaPhotos.text}</p>}
-                              <EntryPhotos photoUrl={ua.photo_url} extras={uaPhotos.extras} onOpen={setLightboxUrl} />
+                              <EntryPhotos urls={entryPhotoList(ua, uaPhotos.extras)} onOpen={setLightboxUrl} />
                             </div>
                           );
                         })}
@@ -3397,25 +3386,7 @@ function Clients({ pendingClientId, onClientOpened, onBackToHouses }) {
                         <textarea value={entryForm.notes} onChange={e => setEntryForm(p => ({ ...p, notes: e.target.value }))} style={{ ...sf.input, resize: 'vertical' }} rows={3} placeholder="Add any notes..." />
                       </div>
                       )}
-                      {['UA', 'Check-In', 'General Note', 'Jobs Applied For', 'Infraction'].includes(entryType) && (
-                        <div style={{ marginBottom: '12px' }}>
-                          <label style={sf.label}>Photo (optional)</label>
-                          <input type="file" accept="image/*" onChange={e => {
-                            const file = e.target.files?.[0];
-                            if (!file) return;
-                            const reader = new FileReader();
-                            reader.onload = ev => setEntryForm(p => ({ ...p, photo_file: file, photo_preview: ev.target.result }));
-                            reader.readAsDataURL(file);
-                          }} style={{ color: '#52525b', fontSize: '14px', marginBottom: '8px', display: 'block' }} />
-                          {entryForm.photo_preview && (
-                            <div style={{ position: 'relative', display: 'inline-block' }}>
-                              <img src={entryForm.photo_preview} alt="Preview" style={{ width: '100%', maxHeight: '180px', objectFit: 'cover', borderRadius: '8px', border: '1px solid #b8b8bf' }} />
-                              <button onClick={() => setEntryForm(p => ({ ...p, photo_file: null, photo_preview: null }))}
-                                style={{ position: 'absolute', top: 4, right: 4, background: '#b22222', border: 'none', color: '#18181b', borderRadius: '50%', width: 22, height: 22, cursor: 'pointer', fontSize: '13px', fontWeight: '700' }}>×</button>
-                            </div>
-                          )}
-                        </div>
-                      )}
+                      <TimelinePhotoPicker photos={entryForm.photos} onChange={photos => setEntryForm(p => ({ ...p, photos }))} labelStyle={sf.label} />
                       <button onClick={saveTimelineEntry} style={sf.confirmBtn}>Save Entry</button>
                     </div>
                   )}
@@ -3452,7 +3423,7 @@ function Clients({ pendingClientId, onClientOpened, onBackToHouses }) {
                               : entry.entry_type === 'Weekly Check-In'
                               ? <WeeklyCheckInCard entry={entry} />
                               : splitPhotoNotes(entry.notes).text && <p style={{ color: '#52525b', fontSize: '14px', margin: '4px 0 0 0', lineHeight: '1.5' }}>{splitPhotoNotes(entry.notes).text}</p>}
-                            <EntryPhotos photoUrl={entry.photo_url} extras={splitPhotoNotes(entry.notes).extras} onOpen={setLightboxUrl} />
+                            <EntryPhotos urls={entryPhotoList(entry, splitPhotoNotes(entry.notes).extras)} onOpen={setLightboxUrl} />
                             {entry.author && <p style={{ color: '#52525b', fontSize: '14px', margin: '6px 0 0 0' }}>By {entry.author}</p>}
                           </div>
                         ))}

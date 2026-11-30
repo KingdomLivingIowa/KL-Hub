@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from './supabaseClient';
 import { useUser } from './UserContext';
 import { HouseCalendarTab } from './Calendars';
+import { entryPhotoList, uploadTimelinePhotos, TimelinePhotoPicker, TimelinePhotoStrip } from './timelinePhotos';
 
 // Timeline backdating — only admin and upper management see the date picker.
 // Returns the value for a <input type="datetime-local"> set to right now (local time).
@@ -683,6 +684,11 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
       if (d.getTime() > Date.now() + 60000) { alert('Entry date cannot be in the future.'); return; }
       backdateIso = d.toISOString();
     }
+    let photoUrls = [];
+    if ((entryForm.photos || []).length > 0) {
+      try { photoUrls = await uploadTimelinePhotos(`houses/${selected.id}`, entryForm.photos); }
+      catch (err) { alert('Photo upload failed: ' + err.message); return; }
+    }
     let reflectionData = null;
     // eslint-disable-next-line no-unused-vars
 const { error: insertError } = await supabase.from('house_timeline').insert([{
@@ -694,6 +700,7 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
       reflection_data: reflectionData,
       inspection_result: entryType === 'House Inspection' ? entryForm.inspection_result : null,
       maintenance_status: null,
+      photo_urls: photoUrls.length ? photoUrls : null,
       ...(backdateIso ? { created_at: backdateIso } : {}),
     }]);
 
@@ -1409,6 +1416,7 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
                         <label style={s.label}>{entryType === 'Weekly Reflection' ? 'Additional notes (optional)' : 'Notes'}</label>
                         <textarea value={entryForm.notes} onChange={e => setEntryForm(p => ({ ...p, notes: e.target.value }))} style={{ ...s.input, resize: 'vertical' }} rows={3} placeholder="Add any notes..." />
                       </div>
+                      <TimelinePhotoPicker photos={entryForm.photos} onChange={photos => setEntryForm(p => ({ ...p, photos }))} labelStyle={s.label} />
                       <button onClick={saveEntry} style={s.saveBtn}>Save Entry</button>
                     </div>
                   )}
@@ -1474,6 +1482,7 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
                             ? <HouseWeeklyReflectionCard entry={entry} />
                             : entry.notes && <p style={{ color: '#52525b', fontSize: '14px', margin: '6px 0 0 0', lineHeight: '1.5' }}>{entry.notes}</p>
                           }
+                          <TimelinePhotoStrip urls={entryPhotoList(entry)} />
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px' }}>
                             <span style={{ color: '#52525b', fontSize: '14px' }}>By {entry.author}</span>
                           </div>

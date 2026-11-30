@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from './supabaseClient';
 import { useUser } from './UserContext';
+import { entryPhotoList, TimelinePhotoStrip } from './timelinePhotos';
 
 export default function PODashboard() {
   const { user } = useUser();
@@ -377,10 +378,7 @@ function POClientView({ client, onBack }) {
                 <p style={s.timelineNotes}>Chore: {entry.meeting_name}</p>
               )}
               {entry.notes && entry.notes !== 'Notes' && <p style={s.timelineNotes}>{entry.notes}</p>}
-              {entry.photo_url && (
-                <img src={entry.photo_url} alt="" onClick={() => window.open(entry.photo_url, '_blank')}
-                  style={{ width: '100%', maxHeight: '180px', objectFit: 'cover', borderRadius: '8px', marginTop: '8px', cursor: 'pointer', border: '1px solid #d4d4da' }} />
-              )}
+              <TimelinePhotoStrip urls={entryPhotoList(entry)} size={96} />
             </div>
           </div>
         ))}
