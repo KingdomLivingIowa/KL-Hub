@@ -3,6 +3,13 @@ import { supabase } from './supabaseClient';
 import { useUser } from './UserContext';
 import { HouseCalendarTab } from './Calendars';
 
+// Timeline backdating — only admin and upper management see the date picker.
+// Returns the value for a <input type="datetime-local"> set to right now (local time).
+const nowLocalInput = () => {
+  const d = new Date();
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+};
+
 // Balances are added up in the database (client_balances view) — one row per client.
 // Asked for in chunks so long client lists don't hit request-size or 1,000-row limits.
 async function fetchBalanceRows(ids) {
@@ -668,6 +675,14 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
     const resData = Object.entries(residentChecks).map(([id, v]) => ({ id, name: v.name, value: v.value }));
     if ((entryType === 'House Check-In' || entryType === 'Batch UA') && resData.every(r => !r.value)) { alert('Please fill in at least one resident.'); return; }
     if (entryType === 'Event Attendance' && resData.every(r => r.value !== 'Attended')) { alert('Please select at least one resident.'); return; }
+    // Backdating: only admin / upper management, never in the future
+    let backdateIso = null;
+    if (hasFullAccess && entryForm.backdate_at) {
+      const d = new Date(entryForm.backdate_at);
+      if (isNaN(d.getTime())) { alert('Invalid date/time.'); return; }
+      if (d.getTime() > Date.now() + 60000) { alert('Entry date cannot be in the future.'); return; }
+      backdateIso = d.toISOString();
+    }
     let reflectionData = null;
     // eslint-disable-next-line no-unused-vars
 const { error: insertError } = await supabase.from('house_timeline').insert([{
@@ -679,6 +694,7 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
       reflection_data: reflectionData,
       inspection_result: entryType === 'House Inspection' ? entryForm.inspection_result : null,
       maintenance_status: null,
+      ...(backdateIso ? { created_at: backdateIso } : {}),
     }]);
 
     // If Maintenance Request, also create in maintenance_requests table
@@ -736,6 +752,7 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
             author: entryForm.author, notes: entryForm.notes || null,
             event_name: entryType === 'Event Attendance' ? entryForm.event_name : res.value,
             source: 'house',
+            ...(backdateIso ? { created_at: backdateIso } : {}),
           }]);
         }
       }
@@ -1380,6 +1397,14 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
                         <label style={s.label}>Author</label>
                         <input value={entryForm.author} readOnly style={{ ...s.input, opacity: 0.7, cursor: 'not-allowed' }} />
                       </div>
+                      {hasFullAccess && (
+                        <div style={{ marginBottom: '12px' }}>
+                          <label style={s.label}>Date &amp; time (optional — backdate)</label>
+                          <input type="datetime-local" value={entryForm.backdate_at || ''} max={nowLocalInput()}
+                            onChange={e => setEntryForm(p => ({ ...p, backdate_at: e.target.value }))} style={s.input} />
+                          <p style={{ color: '#71717a', fontSize: '12px', margin: '4px 0 0 0' }}>Leave blank to use right now. Only admin and upper management can backdate.</p>
+                        </div>
+                      )}
                       <div style={{ marginBottom: '12px' }}>
                         <label style={s.label}>{entryType === 'Weekly Reflection' ? 'Additional notes (optional)' : 'Notes'}</label>
                         <textarea value={entryForm.notes} onChange={e => setEntryForm(p => ({ ...p, notes: e.target.value }))} style={{ ...s.input, resize: 'vertical' }} rows={3} placeholder="Add any notes..." />

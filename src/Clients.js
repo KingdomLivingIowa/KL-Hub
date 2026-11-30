@@ -11,6 +11,13 @@ const PAGE_SIZE = 25;
 const TIMELINE_PAGE_SIZE = 50;
 const SUPABASE_URL = 'https://pmvxnetpbxuzkrxitioc.supabase.co';
 
+// Timeline backdating — only admin and upper management see the date picker.
+// Returns the value for a <input type="datetime-local"> set to right now (local time).
+const nowLocalInput = () => {
+  const d = new Date();
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+};
+
 function calculateAge(dob) {
   if (!dob) return null;
   const birth = new Date(dob + 'T00:00:00');
@@ -2305,6 +2312,14 @@ function Clients({ pendingClientId, onClientOpened, onBackToHouses }) {
   };
   const saveTimelineEntry = async () => {
     if (!entryForm.author) { alert('Author is required.'); return; }
+    // Backdating: only admin / upper management, never in the future
+    let backdateIso = null;
+    if (hasFullAccess && entryForm.backdate_at) {
+      const d = new Date(entryForm.backdate_at);
+      if (isNaN(d.getTime())) { alert('Invalid date/time.'); return; }
+      if (d.getTime() > Date.now() + 60000) { alert('Entry date cannot be in the future.'); return; }
+      backdateIso = d.toISOString();
+    }
     let reflectionData = null;
     if (entryType === 'Weekly Reflection') {
       reflectionData = JSON.stringify({
@@ -2341,6 +2356,7 @@ function Clients({ pendingClientId, onClientOpened, onBackToHouses }) {
       checkin_employed: entryType === 'Weekly Check-In' && entryForm.wci_employed !== '' ? entryForm.wci_employed === 'yes' : null,
       checkin_employer: entryType === 'Weekly Check-In' ? sanitizeText(entryForm.wci_employer || null) : null,
       checkin_payment_plan: entryType === 'Weekly Check-In' ? sanitizeText(entryForm.wci_payment_plan || null) : null,
+      ...(backdateIso ? { created_at: backdateIso } : {}),
     }]);
     if (error) { alert('Error saving entry: ' + error.message); return; }
 
@@ -3367,6 +3383,14 @@ function Clients({ pendingClientId, onClientOpened, onBackToHouses }) {
                         <label style={sf.label}>Author</label>
                         <input value={entryForm.author} readOnly style={{ ...sf.input, opacity: 0.7, cursor: 'not-allowed' }} />
                       </div>
+                      {hasFullAccess && (
+                        <div style={{ marginBottom: '12px' }}>
+                          <label style={sf.label}>Date &amp; time (optional — backdate)</label>
+                          <input type="datetime-local" value={entryForm.backdate_at || ''} max={nowLocalInput()}
+                            onChange={e => setEntryForm(p => ({ ...p, backdate_at: e.target.value }))} style={sf.input} />
+                          <p style={{ color: '#71717a', fontSize: '12px', margin: '4px 0 0 0' }}>Leave blank to use right now. Only admin and upper management can backdate.</p>
+                        </div>
+                      )}
                       {entryType !== 'Weekly Check-In' && (
                       <div style={{ marginBottom: '12px' }}>
                         <label style={sf.label}>{entryType === 'Weekly Reflection' ? 'Additional notes (optional)' : 'Notes'}</label>
