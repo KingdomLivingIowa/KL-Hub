@@ -464,15 +464,6 @@ export default function Reports() {
     }
     return true;
   };
-  const moveInsWeekItems = clients
-    .filter(c => c.start_date >= week.start && c.start_date <= week.end && actuallyMovedIn(c))
-    .sort((a, b) => (a.start_date || '').localeCompare(b.start_date || ''))
-    .map(c => ({
-      key: c.id,
-      name: clientNameMap[c.id],
-      detail: [fmtShortDate(c.start_date), houseNameMap[c.house_id]].filter(Boolean).join(' · '),
-    }));
-
   // ── Housed during the SELECTED week (not today's numbers) ───────────────
   // A "stay" = move-in date → move-out date (no move-out = still living there).
   // Comes from stay records plus each client's current/most recent stay.
@@ -482,12 +473,12 @@ export default function Reports() {
     if ((st.discharge_reason || '').trim().toLowerCase() === 'did not move in') return;
     const start = st.start_date || st.discharge_date;
     if (!start) return;
-    staySpans.push({ id: st.client_id, start, end: st.discharge_date || null, house_id: st.house_id || null });
+    staySpans.push({ id: st.client_id, start, moveIn: st.start_date || null, end: st.discharge_date || null, house_id: st.house_id || null });
   });
   clients.forEach(c => {
     if (!c.start_date || !actuallyMovedIn(c)) return;
     const end = c.status === 'Active' ? (c.discharge_date || null) : (c.discharge_date || c.moved_out_date || c.start_date);
-    staySpans.push({ id: c.id, start: c.start_date, end, house_id: c.house_id || null });
+    staySpans.push({ id: c.id, start: c.start_date, moveIn: c.start_date, end, house_id: c.house_id || null });
   });
   // Anyone housed at ANY point during the week
   const housedDuringWeek = new Set(staySpans
@@ -499,6 +490,25 @@ export default function Reports() {
     .filter(sp => sp.start <= bedDay && (!sp.end || sp.end > bedDay))
     .map(sp => sp.id));
   // Which house each of them was in on that day
+  // Move-ins this week: every stay (current AND past stays) that started this week,
+  // so someone who moved in and already left, or a returning client, still counts.
+  // Pending / Did Not Move In are not included. Same person + same day counts once.
+  const moveInSeen = new Set();
+  const moveInsWeekItems = staySpans
+    .filter(sp => sp.moveIn && sp.moveIn >= week.start && sp.moveIn <= week.end)
+    .sort((a, b) => a.moveIn.localeCompare(b.moveIn))
+    .filter(sp => {
+      const k = sp.id + '|' + sp.moveIn;
+      if (moveInSeen.has(k)) return false;
+      moveInSeen.add(k);
+      return true;
+    })
+    .map(sp => ({
+      key: sp.id + '|' + sp.moveIn,
+      name: clientNameMap[sp.id] || 'Unknown',
+      detail: [fmtShortDate(sp.moveIn), houseNameMap[sp.house_id]].filter(Boolean).join(' · '),
+    }));
+
   const houseOnBedDay = {};
   staySpans.forEach(sp => {
     if (sp.start <= bedDay && (!sp.end || sp.end > bedDay) && sp.house_id) houseOnBedDay[sp.id] = sp.house_id;
