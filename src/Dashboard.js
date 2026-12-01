@@ -680,7 +680,6 @@ const memberships = allMemberships.filter(m => !houseConvIds.has(m.conversation_
     canSeeUserManagement,
     isParoleOfficer,
     canSeeMaintenancePage,
-    isHouseManagerRole,
   } = useUser();
 
   useEffect(() => {
