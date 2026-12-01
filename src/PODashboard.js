@@ -306,8 +306,8 @@ function POClientView({ client, onBack }) {
                 {data.uas.slice(0, 10).map(ua => (
                   <tr key={ua.id}>
                     <td style={s.td}>{fmtShort(ua.created_at)}</td>
-                    <td style={{ ...s.td, color: ua.result === 'Positive' ? '#dc2626' : '#16a34a', fontWeight: '600' }}>
-                      {ua.result || '—'}
+                    <td style={{ ...s.td, color: ua.event_name === 'Positive' ? '#dc2626' : '#16a34a', fontWeight: '600' }}>
+                      {ua.event_name || '—'}
                     </td>
                     <td style={{ ...s.td, color: '#6b7280' }}>{ua.notes || '—'}</td>
                   </tr>
@@ -368,8 +368,8 @@ function POClientView({ client, onBack }) {
               {entry.entry_type === 'Mood Check-In' && entry.mood_value && (
                 <p style={s.timelineNotes}>Mood: {entry.mood_value}/10</p>
               )}
-              {entry.entry_type === 'UA' && entry.result && (
-                <p style={{ ...s.timelineNotes, color: entry.result === 'Positive' ? '#dc2626' : '#16a34a', fontWeight: '600' }}>Result: {entry.result}</p>
+              {entry.entry_type === 'UA' && entry.event_name && (
+                <p style={{ ...s.timelineNotes, color: entry.event_name === 'Positive' ? '#dc2626' : '#16a34a', fontWeight: '600' }}>Result: {entry.event_name}</p>
               )}
               {entry.entry_type === 'Meeting' && entry.meeting_name && (
                 <p style={s.timelineNotes}>Meeting: {entry.meeting_name}</p>
