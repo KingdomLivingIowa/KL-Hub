@@ -36,6 +36,13 @@ function Admissions({ onOpenClient }) {
   const [duplicateModal, setDuplicateModal] = useState(null);
   const [mergeReturningModal, setMergeReturningModal] = useState(null);
   const [mergeWizardOpen, setMergeWizardOpen] = useState(false);
+  // Existing client's current balance, shown on the merge screens so staff can
+  // see it before deciding where the merged profile should go.
+  const [existingBalance, setExistingBalance] = useState(0);
+  // Where to send the merged profile — asked on every merge (Quick Merge here,
+  // the Merge Wizard asks its own copy of this at the bottom of its screen).
+  const [quickMergeDestination, setQuickMergeDestination] = useState('');
+  const [quickMergeSubType, setQuickMergeSubType] = useState('');
   // After a merge: { clientId, name, statusNote } — shows the "Merged" box with a View Client button
   const [mergedInfo, setMergedInfo] = useState(null);
   const [merging, setMerging] = useState(false);
@@ -54,6 +61,23 @@ function Admissions({ onOpenClient }) {
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
+
+  // Whenever a new merge screen is opened, reset the destination choice and
+  // look up the existing client's current balance (charges minus payments)
+  // so it can be shown on both the Quick Merge screen and the Merge Wizard.
+  useEffect(() => {
+    setQuickMergeDestination('');
+    setQuickMergeSubType('');
+    const clientId = mergeReturningModal?.existingClient?.id;
+    if (!clientId) { setExistingBalance(0); return; }
+    (async () => {
+      const { data: charges } = await supabase.from('charges').select('amount').eq('client_id', clientId);
+      const { data: payments } = await supabase.from('payments').select('amount').eq('client_id', clientId);
+      const totalCharged = (charges || []).reduce((sum, c) => sum + (parseFloat(c.amount) || 0), 0);
+      const totalPaid = (payments || []).reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
+      setExistingBalance(Math.max(0, totalCharged - totalPaid));
+    })();
+  }, [mergeReturningModal]);
 
   useEffect(() => {
     if (debounceTimer.current) clearTimeout(debounceTimer.current);
@@ -520,29 +544,102 @@ function Admissions({ onOpenClient }) {
   const isMerged = (app) => (app.notes || '').includes(MERGED_NOTE);
   const mergedClientFor = (app) => clients.find(c => c.application_id === app.id) || null;
 
-  // Runs after BOTH Quick Merge and the Merge Wizard:
-  //  1. Returning client who is Accepted / Archived / Discharged -> back to Applied
-  //     (Active, Pending and Waiting List clients stay where they are)
-  //  2. The application stops asking to be merged (returning_merge flag removed,
-  //     a note is added), so the merge prompt goes away
-  //  3. Shows a "Merged" box with a button to open the client's profile
-  const afterMerge = async (app, existingClient) => {
-    let statusNote = '';
-    const { data: cur } = await supabase.from('clients').select('id, status, full_name').eq('id', existingClient.id).maybeSingle();
+  // Destination labels shown on the merge screens and recorded in the application's notes.
+  const DESTINATION_LABELS = { applied: 'Applied', accepted: 'Accepted', denied: 'Denied', archived: 'Archived', active: 'Active' };
+
+  // Runs after BOTH Quick Merge and the Merge Wizard, once staff has chosen
+  // where the merged client's profile should go:
+  //  - Applied: client status -> Applied, application stays pending (same as before)
+  //  - Accepted / Denied: client status -> Accepted/Denied, application -> accepted/denied,
+  //    and the matching templated email is sent (same sub-types as the normal Accept/Deny flow)
+  //  - Archived: client status -> Archived, application -> archived
+  //  - Active: client status -> Active (unless already Active), application -> accepted
+  //    so it drops out of the pending queue either way. This is a simple status flip —
+  //    it does NOT run the full move-in flow from Clients.js (no house assignment,
+  //    no $150 move-in fee, no confirmed-move-in-notify email). If a merged client needs
+  //    the full move-in treatment, do that from their client profile after merging.
+  // In every case: the returning_merge flag/reason is cleared and a note is added so the
+  // "Merge with Existing" prompt goes away, and a "Merged" box with a View Client button shows.
+  const finishMerge = async (app, existingClient, destination, subType) => {
+    const { data: cur } = await supabase.from('clients').select('id, status, full_name, email').eq('id', existingClient.id).maybeSingle();
     const curStatus = cur?.status || existingClient.status;
-    if (['Accepted', 'Archived', 'Discharged'].includes(curStatus)) {
-      const { error: stErr } = await supabase.from('clients').update({ status: 'Applied' }).eq('id', existingClient.id);
-      if (!stErr) statusNote = `Status changed from ${curStatus} to Applied.`;
+    const fullName = cur?.full_name || existingClient.full_name || `${app.first_name || ''} ${app.last_name || ''}`.trim();
+    const emailAddr = app.correspondence_contact || app.email || cur?.email || existingClient.email;
+
+    let statusNote = '';
+    let newAppStatus = 'pending';
+
+    if (destination === 'applied') {
+      if (curStatus !== 'Applied') {
+        const { error } = await supabase.from('clients').update({ status: 'Applied' }).eq('id', existingClient.id);
+        if (!error) statusNote = `Status changed from ${curStatus} to Applied.`;
+      }
+      newAppStatus = 'pending';
+    } else if (destination === 'archived') {
+      if (curStatus !== 'Archived') {
+        const { error } = await supabase.from('clients').update({ status: 'Archived' }).eq('id', existingClient.id);
+        if (!error) statusNote = `Status changed from ${curStatus} to Archived.`;
+      }
+      newAppStatus = 'archived';
+    } else if (destination === 'active') {
+      if (curStatus !== 'Active') {
+        const { error } = await supabase.from('clients').update({ status: 'Active' }).eq('id', existingClient.id);
+        if (!error) statusNote = `Status changed from ${curStatus} to Active.`;
+      }
+      newAppStatus = 'accepted';
+    } else if (destination === 'accepted' || destination === 'denied') {
+      const newClientStatus = destination === 'accepted' ? 'Accepted' : 'Denied';
+      const { error } = await supabase.from('clients').update({ status: newClientStatus }).eq('id', existingClient.id);
+      if (!error) statusNote = `Status changed from ${curStatus} to ${newClientStatus}.`;
+      if (subType === 'accept_owes') {
+        await supabase.from('clients').update({ waitlist_hold: 'past_balance' }).eq('id', existingClient.id);
+      }
+      newAppStatus = destination;
+
+      if (emailAddr && !emailsPaused && subType) {
+        try {
+          const { data: { session } } = await supabase.auth.getSession();
+          const authToken = session?.access_token || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBtdnhuZXRwYnh1emtyeGl0aW9jIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzUyNjE1NDcsImV4cCI6MjA5MDgzNzU0N30.IRRDTmFc3Ew1GWk69q0pSRTezsJOskK43yklIK4h2Xc';
+          const disabilityWalking = app.disability_walking === 'Yes';
+          const disabilityDressing = app.disability_dressing === 'Yes';
+          let balance = 0;
+          if (subType === 'accept_owes') {
+            const { data: charges } = await supabase.from('charges').select('amount').eq('client_id', existingClient.id);
+            const { data: payments } = await supabase.from('payments').select('amount').eq('client_id', existingClient.id);
+            const totalCharged = (charges || []).reduce((sum, c) => sum + (parseFloat(c.amount) || 0), 0);
+            const totalPaid = (payments || []).reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
+            balance = Math.max(0, totalCharged - totalPaid);
+          }
+          await fetch(`${SUPABASE_URL}/functions/v1/send-application-email`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
+            body: JSON.stringify({
+              type: subType,
+              email: emailAddr,
+              full_name: fullName,
+              disability_walking: disabilityWalking,
+              disability_dressing: disabilityDressing,
+              balance,
+            }),
+          });
+        } catch (err) {
+          console.error('send-application-email error (merge):', err);
+        }
+      }
     }
+
     const remainingFlags = (app.auto_flag || '').split(',').map(f => f.trim()).filter(f => f && f !== 'returning_merge');
     const remainingReasons = (app.flag_reason || '').split(' | ').filter(r => r && !/^Returning client/i.test(r));
     const stamp = new Date().toLocaleDateString('en-US');
     await supabase.from('applications').update({
+      status: newAppStatus,
       auto_flag: remainingFlags.length ? remainingFlags.join(',') : null,
       flag_reason: remainingReasons.length ? remainingReasons.join(' | ') : null,
-      notes: [app.notes, `${MERGED_NOTE} (${cur?.full_name || existingClient.full_name || ''}) on ${stamp}.${statusNote ? ' ' + statusNote : ''}`].filter(Boolean).join('\n'),
+      notes: [app.notes, `${MERGED_NOTE} (${fullName}) on ${stamp} → ${DESTINATION_LABELS[destination] || destination}.${statusNote ? ' ' + statusNote : ''}`].filter(Boolean).join('\n'),
     }).eq('id', app.id);
-    setMergedInfo({ clientId: existingClient.id, name: cur?.full_name || existingClient.full_name || 'this client', statusNote });
+
+    setApplications(prev => newAppStatus === 'pending' ? prev : prev.filter(a => a.id !== app.id));
+    setMergedInfo({ clientId: existingClient.id, name: fullName, statusNote });
     bustCache();
   };
 
@@ -598,6 +695,14 @@ function Admissions({ onOpenClient }) {
       alert('Could not merge: no existing client record was found to merge into. Try "Merge Wizard" instead, or double-check the matching client exists.');
       return;
     }
+    if (!quickMergeDestination) {
+      alert('Choose where this client\'s profile should go before merging.');
+      return;
+    }
+    if ((quickMergeDestination === 'accepted' || quickMergeDestination === 'denied') && !quickMergeSubType) {
+      alert(`Choose a ${quickMergeDestination === 'accepted' ? 'acceptance' : 'denial'} reason before merging.`);
+      return;
+    }
 
     setMerging(true);
     try {
@@ -626,7 +731,7 @@ function Admissions({ onOpenClient }) {
         return;
       }
 
-      await afterMerge(app, existingClient);
+      await finishMerge(app, existingClient, quickMergeDestination, quickMergeSubType);
       setMergeReturningModal(null);
       await fetchApplications(true);
       await fetchClients();
@@ -1231,7 +1336,8 @@ function Admissions({ onOpenClient }) {
                 <p style={{ color: '#16a34a', fontWeight: '600', fontSize: '14px', margin: '0 0 4px' }}>Existing Client</p>
                 <p style={{ color: '#18181b', fontWeight: '700', fontSize: '15px', margin: '0 0 6px' }}>{mergeReturningModal.existingClient?.full_name}</p>
                 <p style={{ color: '#6b7280', fontSize: '13px', margin: '0 0 2px' }}>{mergeReturningModal.existingClient?.email}</p>
-                <p style={{ color: '#6b7280', fontSize: '13px', margin: 0 }}>Status: {mergeReturningModal.existingClient?.status}</p>
+                <p style={{ color: '#6b7280', fontSize: '13px', margin: '0 0 2px' }}>Status: {mergeReturningModal.existingClient?.status}</p>
+                <p style={{ color: '#6b7280', fontSize: '13px', margin: 0 }}>Balance: <strong style={{ color: existingBalance > 0 ? '#c2410c' : '#6b7280' }}>${existingBalance.toFixed(2)}</strong></p>
               </div>
               <div style={{ background: '#dbeafe', border: '1px solid #e7eff3', borderRadius: '10px', padding: '14px' }}>
                 <p style={{ color: '#2563eb', fontWeight: '600', fontSize: '14px', margin: '0 0 4px' }}>New Application</p>
@@ -1245,9 +1351,63 @@ function Admissions({ onOpenClient }) {
                 ℹ️ The existing client's ID and history (payments, timeline, UAs, stays) will be fully preserved. Only profile fields will be updated.
               </p>
             </div>
+
+            {/* Only needed for Quick Merge — the Merge Wizard asks its own copy of this at the bottom of its screen. */}
+            <p style={{ color: '#18181b', fontWeight: '600', fontSize: '13px', margin: '0 0 8px' }}>Where should this client's profile go? <span style={{ color: '#6b7280', fontWeight: '400' }}>(for Quick Merge)</span></p>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
+              {['applied', 'accepted', 'denied', 'archived', 'active'].map(dest => (
+                <button key={dest} type="button"
+                  onClick={() => { setQuickMergeDestination(dest); setQuickMergeSubType(''); }}
+                  style={{
+                    padding: '7px 14px', borderRadius: '8px', fontSize: '13px', cursor: 'pointer', fontWeight: '600',
+                    border: quickMergeDestination === dest ? '2px solid #2563eb' : '1px solid #c9c9cf',
+                    background: quickMergeDestination === dest ? '#dbeafe' : '#ffffff',
+                    color: quickMergeDestination === dest ? '#2563eb' : '#52525b',
+                  }}>
+                  {DESTINATION_LABELS[dest]}
+                </button>
+              ))}
+            </div>
+            {quickMergeDestination === 'accepted' && (
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '16px' }}>
+                {[
+                  { type: 'accept_doc', label: '📋 DOC Acceptance' },
+                  { type: 'accept_tx', label: '🏥 Treatment (TX) Acceptance' },
+                  { type: 'accept_comm', label: '🏘 Community Acceptance' },
+                  { type: 'accept_liveouts', label: '🏠 Live-Outs Acceptance' },
+                  { type: 'accept_owes', label: '💰 Accepted — Owes Balance' },
+                ].map(btn => (
+                  <button key={btn.type} type="button" onClick={() => setQuickMergeSubType(btn.type)}
+                    style={{ padding: '6px 12px', borderRadius: '7px', fontSize: '12px', cursor: 'pointer', fontWeight: '600',
+                      border: quickMergeSubType === btn.type ? '2px solid #16a34a' : '1px solid #c9c9cf',
+                      background: quickMergeSubType === btn.type ? '#dcfce7' : '#ffffff', color: '#18181b' }}>
+                    {btn.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {quickMergeDestination === 'denied' && (
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '16px' }}>
+                {[
+                  { type: 'deny_sex_offender', label: '🚫 Sex Offender Denial' },
+                  { type: 'deny_disability', label: '♿ Disability Denial' },
+                  { type: 'deny_general', label: '📄 General Denial' },
+                ].map(btn => (
+                  <button key={btn.type} type="button" onClick={() => setQuickMergeSubType(btn.type)}
+                    style={{ padding: '6px 12px', borderRadius: '7px', fontSize: '12px', cursor: 'pointer', fontWeight: '600',
+                      border: quickMergeSubType === btn.type ? '2px solid #dc2626' : '1px solid #c9c9cf',
+                      background: quickMergeSubType === btn.type ? '#fee2e2' : '#ffffff', color: '#18181b' }}>
+                    {btn.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <div style={{ display: 'flex', gap: '10px' }}>
-              <button onClick={handleMergeReturning} disabled={merging}
-                style={{ flex: 1, background: '#16a34a', border: 'none', color: '#18181b', padding: '10px', borderRadius: '8px', fontSize: '14px', cursor: 'pointer', fontWeight: '600' }}>
+              <button onClick={handleMergeReturning}
+                disabled={merging || !quickMergeDestination || (['accepted', 'denied'].includes(quickMergeDestination) && !quickMergeSubType)}
+                style={{ flex: 1, background: '#16a34a', border: 'none', color: '#18181b', padding: '10px', borderRadius: '8px', fontSize: '14px', cursor: 'pointer', fontWeight: '600',
+                  opacity: (!quickMergeDestination || (['accepted', 'denied'].includes(quickMergeDestination) && !quickMergeSubType)) ? 0.5 : 1 }}>
                 {merging ? 'Merging...' : '⚡ Quick Merge'}
               </button>
               <button onClick={() => setMergeWizardOpen(true)}
@@ -1269,7 +1429,8 @@ function Admissions({ onOpenClient }) {
           app={mergeReturningModal.app}
           existingClient={mergeReturningModal.existingClient}
           onClose={() => { setMergeReturningModal(null); setMergeWizardOpen(false); }}
-          onMerge={async (mergedFields) => {
+          existingBalance={existingBalance}
+          onMerge={async (mergedFields, destination, subType) => {
             setMerging(true);
             // Convert empty strings to null to avoid Postgres type errors (e.g. date fields)
             const sanitized = Object.fromEntries(
@@ -1280,7 +1441,7 @@ function Admissions({ onOpenClient }) {
               application_id: mergeReturningModal.app.id,
             }).eq('id', mergeReturningModal.existingClient.id);
             if (error) { alert('Error merging: ' + error.message); setMerging(false); return; }
-            await afterMerge(mergeReturningModal.app, mergeReturningModal.existingClient);
+            await finishMerge(mergeReturningModal.app, mergeReturningModal.existingClient, destination, subType);
             setMergeReturningModal(null);
             setMergeWizardOpen(false);
             await fetchApplications(true);
@@ -1548,7 +1709,9 @@ const s = {
 };
 
 // ── Merge Wizard ──────────────────────────────────────────────────────────────
-function MergeWizard({ app, existingClient, onClose, onMerge }) {
+const MERGE_DESTINATION_LABELS = { applied: 'Applied', accepted: 'Accepted', denied: 'Denied', archived: 'Archived', active: 'Active' };
+
+function MergeWizard({ app, existingClient, existingBalance, onClose, onMerge }) {
   const FIELDS = [
     { key: 'first_name', label: 'First Name', appKey: 'first_name' },
     { key: 'last_name', label: 'Last Name', appKey: 'last_name' },
@@ -1584,14 +1747,21 @@ function MergeWizard({ app, existingClient, onClose, onMerge }) {
   const [merged, setMerged] = useState(init);
   const [editing, setEditing] = useState({});
   const [saving, setSaving] = useState(false);
+  const [destination, setDestination] = useState('');
+  const [subType, setSubType] = useState('');
 
   const getAppVal = (f) => app[f.appKey] ?? '';
   const getClientVal = (f) => existingClient[f.key] ?? '';
   const fmt = (v) => v === null || v === undefined || v === '' ? '—' : String(v);
 
+  const needsSubType = destination === 'accepted' || destination === 'denied';
+  const canMerge = destination && (!needsSubType || subType);
+
   const handleMerge = async () => {
+    if (!destination) { alert('Choose where this client\'s profile should go before confirming.'); return; }
+    if (needsSubType && !subType) { alert(`Choose a ${destination === 'accepted' ? 'acceptance' : 'denial'} reason before confirming.`); return; }
     setSaving(true);
-    await onMerge(merged);
+    await onMerge(merged, destination, subType);
     setSaving(false);
   };
 
@@ -1631,7 +1801,8 @@ function MergeWizard({ app, existingClient, onClose, onMerge }) {
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', background: '#dcfce7', borderBottom: '1px solid #c9c9cf' }}>
           <div style={{ ...ws.cell, flexDirection: 'column', alignItems: 'flex-start' }}>
             <p style={{ color: '#16a34a', fontWeight: '600', fontSize: '14px', margin: 0 }}>{existingClient.full_name}</p>
-            <p style={{ color: '#6b7280', fontSize: '12px', margin: 0 }}>Status: {existingClient.status}</p>
+            <p style={{ color: '#6b7280', fontSize: '12px', margin: '0 0 2px' }}>Status: {existingClient.status}</p>
+            <p style={{ color: '#6b7280', fontSize: '12px', margin: 0 }}>Balance: <strong style={{ color: (existingBalance || 0) > 0 ? '#c2410c' : '#6b7280' }}>${(existingBalance || 0).toFixed(2)}</strong></p>
           </div>
           <div style={{ ...ws.cell, justifyContent: 'center' }}>
             <span style={{ color: '#71717a', fontSize: '13px' }}>Merged result will update existing</span>
@@ -1693,14 +1864,67 @@ function MergeWizard({ app, existingClient, onClose, onMerge }) {
           })}
         </div>
 
+        {/* Where should this client's profile go? */}
+        <div style={{ padding: '16px 24px', borderTop: '1px solid #c9c9cf', background: '#ffffff' }}>
+          <p style={{ color: '#18181b', fontWeight: '600', fontSize: '13px', margin: '0 0 8px' }}>Where should this client's profile go?</p>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: needsSubType ? '12px' : 0 }}>
+            {['applied', 'accepted', 'denied', 'archived', 'active'].map(dest => (
+              <button key={dest} type="button"
+                onClick={() => { setDestination(dest); setSubType(''); }}
+                style={{
+                  padding: '7px 14px', borderRadius: '8px', fontSize: '13px', cursor: 'pointer', fontWeight: '600',
+                  border: destination === dest ? '2px solid #2563eb' : '1px solid #c9c9cf',
+                  background: destination === dest ? '#dbeafe' : '#ffffff',
+                  color: destination === dest ? '#2563eb' : '#52525b',
+                }}>
+                {MERGE_DESTINATION_LABELS[dest]}
+              </button>
+            ))}
+          </div>
+          {destination === 'accepted' && (
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              {[
+                { type: 'accept_doc', label: '📋 DOC Acceptance' },
+                { type: 'accept_tx', label: '🏥 Treatment (TX) Acceptance' },
+                { type: 'accept_comm', label: '🏘 Community Acceptance' },
+                { type: 'accept_liveouts', label: '🏠 Live-Outs Acceptance' },
+                { type: 'accept_owes', label: '💰 Accepted — Owes Balance' },
+              ].map(btn => (
+                <button key={btn.type} type="button" onClick={() => setSubType(btn.type)}
+                  style={{ padding: '6px 12px', borderRadius: '7px', fontSize: '12px', cursor: 'pointer', fontWeight: '600',
+                    border: subType === btn.type ? '2px solid #16a34a' : '1px solid #c9c9cf',
+                    background: subType === btn.type ? '#dcfce7' : '#ffffff', color: '#18181b' }}>
+                  {btn.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {destination === 'denied' && (
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              {[
+                { type: 'deny_sex_offender', label: '🚫 Sex Offender Denial' },
+                { type: 'deny_disability', label: '♿ Disability Denial' },
+                { type: 'deny_general', label: '📄 General Denial' },
+              ].map(btn => (
+                <button key={btn.type} type="button" onClick={() => setSubType(btn.type)}
+                  style={{ padding: '6px 12px', borderRadius: '7px', fontSize: '12px', cursor: 'pointer', fontWeight: '600',
+                    border: subType === btn.type ? '2px solid #dc2626' : '1px solid #c9c9cf',
+                    background: subType === btn.type ? '#fee2e2' : '#ffffff', color: '#18181b' }}>
+                  {btn.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
         {/* Footer */}
         <div style={{ padding: '16px 24px', borderTop: '1px solid #c9c9cf', display: 'flex', justifyContent: 'flex-end', gap: '10px', background: '#f7f7f9' }}>
           <button onClick={onClose}
             style={{ background: 'transparent', border: '1px solid #b8b8bf', color: '#52525b', padding: '10px 20px', borderRadius: '8px', fontSize: '14px', cursor: 'pointer' }}>
             Cancel
           </button>
-          <button onClick={handleMerge} disabled={saving}
-            style={{ background: '#16a34a', border: 'none', color: '#18181b', padding: '10px 24px', borderRadius: '8px', fontSize: '14px', cursor: 'pointer', fontWeight: '600', opacity: saving ? 0.6 : 1 }}>
+          <button onClick={handleMerge} disabled={saving || !canMerge}
+            style={{ background: '#16a34a', border: 'none', color: '#18181b', padding: '10px 24px', borderRadius: '8px', fontSize: '14px', cursor: 'pointer', fontWeight: '600', opacity: (saving || !canMerge) ? 0.5 : 1 }}>
             {saving ? 'Merging...' : '✓ Confirm Merge'}
           </button>
         </div>
