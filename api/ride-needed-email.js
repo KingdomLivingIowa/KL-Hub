@@ -40,6 +40,15 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
+  // Only Vercel Cron (sends this header automatically) or someone who knows
+  // the shared secret (passed as ?key=... for manual testing) may trigger this.
+  const expected = process.env.CRON_SECRET;
+  const providedHeader = req.headers.authorization;
+  const providedQuery = req.query.key;
+  if (!expected || (providedHeader !== `Bearer ${expected}` && providedQuery !== expected)) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+
   try {
     // Get recipients
     const { data: settings } = await supabase
