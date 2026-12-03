@@ -439,11 +439,13 @@ export default function Reports() {
   const femaleAppsWeekItems = appsThisWeek.filter(a => a.gender === 'Female').sort(byCreated).map(appItem);
   const kinshipAppsWeekItems = appsThisWeek.filter(a => a.gender === 'Kinship').sort(byCreated).map(appItem);
 
-  // Live-Outs houses aren't tracked by physical bed capacity — bed counts only
-  // ever reflect KL Programs + Kinship Program houses, regardless of which
-  // program tab is selected.
+  // Live-Outs houses aren't tracked by physical bed capacity. On the KL / Kinship
+  // tabs, beds total is just that program's own houses (same as before); on
+  // All Programs it's KL + Kinship combined, never including Live-Outs houses.
   const inHouseHouseIds = new Set(allHouses.filter(h => houseProgram(h) !== 'live-outs').map(h => h.id));
-  const totalBedsInHouse = allHouses.filter(h => houseProgram(h) !== 'live-outs').reduce((sum, h) => sum + (h.total_beds || 0), 0);
+  const totalBedsAllInHouse = allHouses.filter(h => houseProgram(h) !== 'live-outs').reduce((sum, h) => sum + (h.total_beds || 0), 0);
+  const totalBeds = houses.reduce((sum, h) => sum + (h.total_beds || 0), 0);
+  const totalBedsDisplay = programView === 'all' ? totalBedsAllInHouse : totalBeds;
 
   // Waiting lists as they were on the last day of the selected week (or today, for this week)
   const wlToday = new Date().toLocaleDateString('en-CA');
@@ -530,7 +532,10 @@ export default function Reports() {
   const isCurrentWeek = week.start <= todayStr && todayStr <= week.end;
   // Pending (waiting to move in) can only be counted for the current week
   const pendingNow = isCurrentWeek ? clients.filter(c => c.status === 'Pending').length : 0;
-  const inProgramWeek = housedDuringWeek.size + pendingNow;
+  // "Total in Program" is who's actually in a bed/placement as of the bed-day,
+  // plus pending — not everyone who passed through at any point in the week,
+  // since someone no longer in a bed isn't still counted as in the program.
+  const inProgramWeek = inBedsOnDay.size + pendingNow;
   const fmtBedDay = fmtShortDate(bedDay);
 
   // Every discharge is a stay record (client_stays), so a client discharged more than once
@@ -902,7 +907,7 @@ export default function Reports() {
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, marginBottom: 16 }}>
             <StatCard label="Total in Program" value={inProgramWeek}
-              sub={`Housed this week${pendingNow ? ` + ${pendingNow} pending` : ''}${programView !== 'live-outs' ? ` · ${totalBedsInHouse} beds total` : ''}`} accent="#b22222" />
+              sub={`Housed this week${pendingNow ? ` + ${pendingNow} pending` : ''}${programView !== 'live-outs' ? ` · ${totalBedsDisplay} beds total` : ''}`} accent="#b22222" />
             {programView !== 'live-outs' && <StatCard label="People in Beds" value={peopleInBedsInHouse.size} sub={`On ${fmtBedDay}`} accent="#0d9488" />}
             <NameListStatCard label="Move Ins This Week" items={moveInsWeekItems} accent="#16a34a" emptyText="No move ins this week" />
             <NameListStatCard label="Not Employed & Not on Disability" items={notEmployedNoDisabilityItems} accent="#dc2626" emptyText="No one in this group this week"
