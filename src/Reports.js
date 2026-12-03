@@ -493,10 +493,6 @@ export default function Reports() {
     const end = c.status === 'Active' ? (c.discharge_date || null) : (c.discharge_date || c.moved_out_date || c.start_date);
     staySpans.push({ id: c.id, start: c.start_date, moveIn: c.start_date, end, house_id: c.house_id || null });
   });
-  // Anyone housed at ANY point during the week
-  const housedDuringWeek = new Set(staySpans
-    .filter(sp => sp.start <= week.end && (!sp.end || sp.end >= week.start))
-    .map(sp => sp.id));
   // In a bed on the last day of the week (or today, for the current week)
   const bedDay = week.end < todayStr ? week.end : (week.start <= todayStr ? todayStr : week.start);
   const inBedsOnDay = new Set(staySpans
