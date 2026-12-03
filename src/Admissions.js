@@ -71,13 +71,25 @@ function Admissions({ onOpenClient }) {
     const clientId = mergeReturningModal?.existingClient?.id;
     if (!clientId) { setExistingBalance(0); return; }
     (async () => {
-      const { data: charges } = await supabase.from('charges').select('amount').eq('client_id', clientId);
-      const { data: payments } = await supabase.from('payments').select('amount').eq('client_id', clientId);
-      const totalCharged = (charges || []).reduce((sum, c) => sum + (parseFloat(c.amount) || 0), 0);
-      const totalPaid = (payments || []).reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
-      setExistingBalance(Math.max(0, totalCharged - totalPaid));
+      setExistingBalance(await computeClientBalance(clientId));
     })();
   }, [mergeReturningModal]);
+
+  // Same "owed" calculation process-application uses when it flags a returning
+  // application with a past balance: Payments-tab owed (charges minus payments),
+  // or an old balance carried over from Sobriety Hub/Airtable in clients.balance
+  // (negative there = owes) — whichever is larger, so old debt isn't double-counted
+  // and isn't missed just because no charges/payments rows exist yet.
+  const computeClientBalance = async (clientId) => {
+    const { data: clientRow } = await supabase.from('clients').select('balance').eq('id', clientId).maybeSingle();
+    const { data: charges } = await supabase.from('charges').select('amount').eq('client_id', clientId);
+    const { data: payments } = await supabase.from('payments').select('amount').eq('client_id', clientId);
+    const totalCharged = (charges || []).reduce((sum, c) => sum + (parseFloat(c.amount) || 0), 0);
+    const totalPaid = (payments || []).reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
+    const paymentsTabOwed = Math.max(0, totalCharged - totalPaid);
+    const oldBalanceOwed = Math.max(0, -(parseFloat(clientRow?.balance) || 0));
+    return Math.max(paymentsTabOwed, oldBalanceOwed);
+  };
 
   useEffect(() => {
     if (debounceTimer.current) clearTimeout(debounceTimer.current);
@@ -399,11 +411,7 @@ function Admissions({ onOpenClient }) {
             .or(`email.eq.${app.email},full_name.eq.${fullName}`)
             .maybeSingle();
           if (existingClient?.id) {
-            const { data: charges } = await supabase.from('charges').select('amount').eq('client_id', existingClient.id);
-            const { data: payments } = await supabase.from('payments').select('amount').eq('client_id', existingClient.id);
-            const totalCharged = (charges || []).reduce((sum, c) => sum + (parseFloat(c.amount) || 0), 0);
-            const totalPaid = (payments || []).reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
-            balance = Math.max(0, totalCharged - totalPaid);
+            balance = await computeClientBalance(existingClient.id);
           }
         }
 
@@ -604,11 +612,7 @@ function Admissions({ onOpenClient }) {
           const disabilityDressing = app.disability_dressing === 'Yes';
           let balance = 0;
           if (subType === 'accept_owes') {
-            const { data: charges } = await supabase.from('charges').select('amount').eq('client_id', existingClient.id);
-            const { data: payments } = await supabase.from('payments').select('amount').eq('client_id', existingClient.id);
-            const totalCharged = (charges || []).reduce((sum, c) => sum + (parseFloat(c.amount) || 0), 0);
-            const totalPaid = (payments || []).reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
-            balance = Math.max(0, totalCharged - totalPaid);
+            balance = await computeClientBalance(existingClient.id);
           }
           await fetch(`${SUPABASE_URL}/functions/v1/send-application-email`, {
             method: 'POST',
