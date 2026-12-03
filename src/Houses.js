@@ -892,7 +892,7 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
           <p style={s.addTitle}>New House</p>
           <div style={s.grid2}>
             <div><label style={s.label}>House Name *</label><input value={form.name} onChange={e => set('name', e.target.value)} style={s.input} /></div>
-            <div><label style={s.label}>Type</label><select value={form.type} onChange={e => set('type', e.target.value)} style={s.input}><option>Men</option><option>Women</option></select></div>
+            <div><label style={s.label}>Type</label><select value={form.type} onChange={e => set('type', e.target.value)} style={s.input}><option>Men</option><option>Women</option><option>Co-ed</option></select></div>
             <div><label style={s.label}>Program</label><select value={form.program} onChange={e => set('program', e.target.value)} style={s.input}><option value="KL Programs">KL Programs</option><option value="Kinship">Kinship Program</option><option value="Live-Outs">Live-Outs Program</option></select></div>
             <div><label style={s.label}>Address</label><input value={form.address} onChange={e => set('address', e.target.value)} style={s.input} /></div>
             <div><label style={s.label}>City</label><input value={form.city} onChange={e => set('city', e.target.value)} style={s.input} /></div>
