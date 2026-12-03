@@ -46,6 +46,11 @@ function Admissions({ onOpenClient }) {
   // After a merge: { clientId, name, statusNote } — shows the "Merged" box with a View Client button
   const [mergedInfo, setMergedInfo] = useState(null);
   const [merging, setMerging] = useState(false);
+  // Normal Accept/Deny flow: after clicking a sub-type, ask who the email is
+  // addressed to ("you" for the applicant, or their name for a case manager / PO
+  // / other third party) before actually sending. { app, emailType } while open.
+  const [recipientPrompt, setRecipientPrompt] = useState(null);
+  const [quickMergeRecipientType, setQuickMergeRecipientType] = useState('');
   const [acceptingId, setAcceptingId] = useState(null); // eslint-disable-line no-unused-vars
   const [sendingEmail, setSendingEmail] = useState(null);
   const [showEmailButtons, setShowEmailButtons] = useState(null);
@@ -68,6 +73,7 @@ function Admissions({ onOpenClient }) {
   useEffect(() => {
     setQuickMergeDestination('');
     setQuickMergeSubType('');
+    setQuickMergeRecipientType('');
     const clientId = mergeReturningModal?.existingClient?.id;
     if (!clientId) { setExistingBalance(0); return; }
     (async () => {
@@ -334,7 +340,7 @@ function Admissions({ onOpenClient }) {
     return error;
   };
 
-  const sendTemplatedEmail = async (app, emailType) => {
+  const sendTemplatedEmail = async (app, emailType, recipientType) => {
     setSendingEmail(emailType + app.id);
     const fullName = `${app.first_name || ''} ${app.last_name || ''}`.trim();
 
@@ -425,6 +431,7 @@ function Admissions({ onOpenClient }) {
             disability_walking: disabilityWalking,
             disability_dressing: disabilityDressing,
             balance,
+            recipient_type: recipientType || 'client',
           }),
         });
       } catch (err) {
@@ -568,7 +575,7 @@ function Admissions({ onOpenClient }) {
   //    the full move-in treatment, do that from their client profile after merging.
   // In every case: the returning_merge flag/reason is cleared and a note is added so the
   // "Merge with Existing" prompt goes away, and a "Merged" box with a View Client button shows.
-  const finishMerge = async (app, existingClient, destination, subType) => {
+  const finishMerge = async (app, existingClient, destination, subType, recipientType) => {
     const { data: cur } = await supabase.from('clients').select('id, status, full_name, email').eq('id', existingClient.id).maybeSingle();
     const curStatus = cur?.status || existingClient.status;
     const fullName = cur?.full_name || existingClient.full_name || `${app.first_name || ''} ${app.last_name || ''}`.trim();
@@ -624,6 +631,7 @@ function Admissions({ onOpenClient }) {
               disability_walking: disabilityWalking,
               disability_dressing: disabilityDressing,
               balance,
+              recipient_type: recipientType || 'client',
             }),
           });
         } catch (err) {
@@ -707,6 +715,10 @@ function Admissions({ onOpenClient }) {
       alert(`Choose a ${quickMergeDestination === 'accepted' ? 'acceptance' : 'denial'} reason before merging.`);
       return;
     }
+    if ((quickMergeDestination === 'accepted' || quickMergeDestination === 'denied') && !quickMergeRecipientType) {
+      alert('Choose who the email is addressed to before merging.');
+      return;
+    }
 
     setMerging(true);
     try {
@@ -735,7 +747,7 @@ function Admissions({ onOpenClient }) {
         return;
       }
 
-      await finishMerge(app, existingClient, quickMergeDestination, quickMergeSubType);
+      await finishMerge(app, existingClient, quickMergeDestination, quickMergeSubType, quickMergeRecipientType);
       setMergeReturningModal(null);
       await fetchApplications(true);
       await fetchClients();
@@ -903,14 +915,14 @@ function Admissions({ onOpenClient }) {
                 <div data-email-dropdown style={{ position: 'absolute', top: 'calc(100% + 4px)', left: 0, background: '#ffffff', border: '1px solid #c9c9cf', borderRadius: '10px', zIndex: 50, minWidth: '220px', boxShadow: '0 8px 24px rgba(0,0,0,0.5)', overflow: 'hidden' }}>
                   {[
                     { type: 'accept_doc', label: '📋 DOC Acceptance', desc: 'Waiting for parole confirmation' },
-                    { type: 'accept_tx', label: '🏥 Treatment (TX) Acceptance', desc: 'Uses client name, asks for move-in date' },
-                    { type: 'accept_comm', label: '🏘 Community Acceptance', desc: 'Uses "you", asks for move-in date' },
+                    { type: 'accept_tx', label: '🏥 Treatment (TX) Acceptance', desc: 'Asks for move-in date' },
+                    { type: 'accept_comm', label: '🏘 Community Acceptance', desc: 'Asks for move-in date' },
                     { type: 'accept_liveouts', label: '🏠 Live-Outs Acceptance', desc: 'Asks about starting this weekend' },
                     { type: 'accept_owes', label: '💰 Accepted — Owes Balance', desc: 'Payment instructions with balance' },
                   ].map(btn => (
                     <button key={btn.type}
                       disabled={sendingEmail === btn.type + app.id}
-                      onClick={() => sendTemplatedEmail(app, btn.type)}
+                      onClick={() => { setShowEmailButtons(null); setRecipientPrompt({ app, emailType: btn.type }); }}
                       style={{ display: 'block', width: '100%', textAlign: 'left', padding: '10px 14px', background: 'transparent', border: 'none', borderBottom: '1px solid #c9c9cf', cursor: 'pointer', color: '#18181b' }}
                       onMouseEnter={e => e.currentTarget.style.background = '#f7f7f9'}
                       onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
@@ -938,7 +950,7 @@ function Admissions({ onOpenClient }) {
                   ].map(btn => (
                     <button key={btn.type}
                       disabled={sendingEmail === btn.type + app.id}
-                      onClick={() => sendTemplatedEmail(app, btn.type)}
+                      onClick={() => { setShowEmailButtons(null); setRecipientPrompt({ app, emailType: btn.type }); }}
                       style={{ display: 'block', width: '100%', textAlign: 'left', padding: '10px 14px', background: 'transparent', border: 'none', borderBottom: '1px solid #c9c9cf', cursor: 'pointer', color: '#18181b' }}
                       onMouseEnter={e => e.currentTarget.style.background = '#f7f7f9'}
                       onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
@@ -1327,6 +1339,41 @@ function Admissions({ onOpenClient }) {
         </div>
       )}
 
+      {/* Who is this accept/deny email addressed to? */}
+      {recipientPrompt && (() => {
+        const { app } = recipientPrompt;
+        const fullName = `${app.first_name || ''} ${app.last_name || ''}`.trim();
+        return (
+          <div style={s.overlay} onClick={() => setRecipientPrompt(null)}>
+            <div style={{ ...s.modal, maxWidth: '440px' }} onClick={e => e.stopPropagation()}>
+              <h3 style={{ color: '#18181b', margin: '0 0 8px 0', fontSize: '16px' }}>Who is this email addressed to?</h3>
+              <p style={{ color: '#4b5563', fontSize: '14px', margin: '0 0 6px' }}>
+                This changes the wording of the email — "you" if it's going straight to {fullName || 'the applicant'}, or their name if it's going to someone writing on their behalf.
+              </p>
+              {(app.correspondence_contact || app.email) && (
+                <p style={{ color: '#6b7280', fontSize: '12px', margin: '0 0 18px' }}>
+                  Sending to: {app.correspondence_contact || app.email}
+                </p>
+              )}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                <button onClick={() => { setRecipientPrompt(null); sendTemplatedEmail(app, recipientPrompt.emailType, 'client'); }}
+                  style={{ padding: '12px 14px', background: '#dbeafe', border: '1px solid #2563eb', borderRadius: '8px', color: '#2563eb', fontSize: '14px', cursor: 'pointer', fontWeight: '600', textAlign: 'left' }}>
+                  👤 The client — email uses "you"
+                </button>
+                <button onClick={() => { setRecipientPrompt(null); sendTemplatedEmail(app, recipientPrompt.emailType, 'third_party'); }}
+                  style={{ padding: '12px 14px', background: '#fef3c7', border: '1px solid #d97706', borderRadius: '8px', color: '#92400e', fontSize: '14px', cursor: 'pointer', fontWeight: '600', textAlign: 'left' }}>
+                  📋 A case manager, PO, or other third party — email uses {fullName ? `"${fullName}"` : 'the client\'s name'}
+                </button>
+              </div>
+              <button onClick={() => setRecipientPrompt(null)}
+                style={{ marginTop: '14px', width: '100%', background: 'transparent', border: '1px solid #b8b8bf', color: '#52525b', padding: '8px 16px', borderRadius: '8px', fontSize: '13px', cursor: 'pointer' }}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Merge Returning Client Modal */}
       {mergeReturningModal && !mergeWizardOpen && (
         <div style={s.overlay} onClick={() => setMergeReturningModal(null)}>
@@ -1406,12 +1453,31 @@ function Admissions({ onOpenClient }) {
                 ))}
               </div>
             )}
+            {(quickMergeDestination === 'accepted' || quickMergeDestination === 'denied') && (
+              <div style={{ marginBottom: '16px' }}>
+                <p style={{ color: '#18181b', fontWeight: '600', fontSize: '12px', margin: '0 0 6px' }}>Who is this email addressed to?</p>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <button type="button" onClick={() => setQuickMergeRecipientType('client')}
+                    style={{ padding: '6px 12px', borderRadius: '7px', fontSize: '12px', cursor: 'pointer', fontWeight: '600',
+                      border: quickMergeRecipientType === 'client' ? '2px solid #2563eb' : '1px solid #c9c9cf',
+                      background: quickMergeRecipientType === 'client' ? '#dbeafe' : '#ffffff', color: '#18181b' }}>
+                    👤 The client
+                  </button>
+                  <button type="button" onClick={() => setQuickMergeRecipientType('third_party')}
+                    style={{ padding: '6px 12px', borderRadius: '7px', fontSize: '12px', cursor: 'pointer', fontWeight: '600',
+                      border: quickMergeRecipientType === 'third_party' ? '2px solid #d97706' : '1px solid #c9c9cf',
+                      background: quickMergeRecipientType === 'third_party' ? '#fef3c7' : '#ffffff', color: '#18181b' }}>
+                    📋 Case manager / PO / other
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div style={{ display: 'flex', gap: '10px' }}>
               <button onClick={handleMergeReturning}
-                disabled={merging || !quickMergeDestination || (['accepted', 'denied'].includes(quickMergeDestination) && !quickMergeSubType)}
+                disabled={merging || !quickMergeDestination || (['accepted', 'denied'].includes(quickMergeDestination) && (!quickMergeSubType || !quickMergeRecipientType))}
                 style={{ flex: 1, background: '#16a34a', border: 'none', color: '#18181b', padding: '10px', borderRadius: '8px', fontSize: '14px', cursor: 'pointer', fontWeight: '600',
-                  opacity: (!quickMergeDestination || (['accepted', 'denied'].includes(quickMergeDestination) && !quickMergeSubType)) ? 0.5 : 1 }}>
+                  opacity: (!quickMergeDestination || (['accepted', 'denied'].includes(quickMergeDestination) && (!quickMergeSubType || !quickMergeRecipientType))) ? 0.5 : 1 }}>
                 {merging ? 'Merging...' : '⚡ Quick Merge'}
               </button>
               <button onClick={() => setMergeWizardOpen(true)}
@@ -1434,7 +1500,7 @@ function Admissions({ onOpenClient }) {
           existingClient={mergeReturningModal.existingClient}
           onClose={() => { setMergeReturningModal(null); setMergeWizardOpen(false); }}
           existingBalance={existingBalance}
-          onMerge={async (mergedFields, destination, subType) => {
+          onMerge={async (mergedFields, destination, subType, recipientType) => {
             setMerging(true);
             // Convert empty strings to null to avoid Postgres type errors (e.g. date fields)
             const sanitized = Object.fromEntries(
@@ -1445,7 +1511,7 @@ function Admissions({ onOpenClient }) {
               application_id: mergeReturningModal.app.id,
             }).eq('id', mergeReturningModal.existingClient.id);
             if (error) { alert('Error merging: ' + error.message); setMerging(false); return; }
-            await finishMerge(mergeReturningModal.app, mergeReturningModal.existingClient, destination, subType);
+            await finishMerge(mergeReturningModal.app, mergeReturningModal.existingClient, destination, subType, recipientType);
             setMergeReturningModal(null);
             setMergeWizardOpen(false);
             await fetchApplications(true);
@@ -1753,19 +1819,21 @@ function MergeWizard({ app, existingClient, existingBalance, onClose, onMerge })
   const [saving, setSaving] = useState(false);
   const [destination, setDestination] = useState('');
   const [subType, setSubType] = useState('');
+  const [recipientType, setRecipientType] = useState('');
 
   const getAppVal = (f) => app[f.appKey] ?? '';
   const getClientVal = (f) => existingClient[f.key] ?? '';
   const fmt = (v) => v === null || v === undefined || v === '' ? '—' : String(v);
 
   const needsSubType = destination === 'accepted' || destination === 'denied';
-  const canMerge = destination && (!needsSubType || subType);
+  const canMerge = destination && (!needsSubType || (subType && recipientType));
 
   const handleMerge = async () => {
     if (!destination) { alert('Choose where this client\'s profile should go before confirming.'); return; }
     if (needsSubType && !subType) { alert(`Choose a ${destination === 'accepted' ? 'acceptance' : 'denial'} reason before confirming.`); return; }
+    if (needsSubType && !recipientType) { alert('Choose who the email is addressed to before confirming.'); return; }
     setSaving(true);
-    await onMerge(merged, destination, subType);
+    await onMerge(merged, destination, subType, recipientType);
     setSaving(false);
   };
 
@@ -1917,6 +1985,25 @@ function MergeWizard({ app, existingClient, existingBalance, onClose, onMerge })
                   {btn.label}
                 </button>
               ))}
+            </div>
+          )}
+          {needsSubType && (
+            <div style={{ marginTop: '14px' }}>
+              <p style={{ color: '#18181b', fontWeight: '600', fontSize: '12px', margin: '0 0 6px' }}>Who is this email addressed to?</p>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button type="button" onClick={() => setRecipientType('client')}
+                  style={{ padding: '6px 12px', borderRadius: '7px', fontSize: '12px', cursor: 'pointer', fontWeight: '600',
+                    border: recipientType === 'client' ? '2px solid #2563eb' : '1px solid #c9c9cf',
+                    background: recipientType === 'client' ? '#dbeafe' : '#ffffff', color: '#18181b' }}>
+                  👤 The client
+                </button>
+                <button type="button" onClick={() => setRecipientType('third_party')}
+                  style={{ padding: '6px 12px', borderRadius: '7px', fontSize: '12px', cursor: 'pointer', fontWeight: '600',
+                    border: recipientType === 'third_party' ? '2px solid #d97706' : '1px solid #c9c9cf',
+                    background: recipientType === 'third_party' ? '#fef3c7' : '#ffffff', color: '#18181b' }}>
+                  📋 Case manager / PO / other
+                </button>
+              </div>
             </div>
           )}
         </div>
