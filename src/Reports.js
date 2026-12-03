@@ -20,6 +20,7 @@ const EXIT_LABELS = {
   'Return to Treatment': 'Return to Treatment',
   'Return to Use': 'Return to Use',
   'Asked to Leave': 'Asked to Leave',
+  'Self Discharge': 'Self Discharge',
   'Graduate': 'Graduate',
   'Incarceration': 'Incarceration',
   'Unknown': 'Unknown',
@@ -377,10 +378,15 @@ export default function Reports() {
   useEffect(() => { fetchAll(); }, [fetchAll]);
 
   // ── Program filter ──────────────────────────────────────────────────────────
-  // Each house is marked KL Programs or Kinship Program (houses.program).
+  // Each house is marked KL Programs, Kinship Program, or Live-Outs Program (houses.program).
   // Clients, stays and payments belong to the program of their house.
-  const PROGRAM_LABELS = { kl: 'KL Programs', kinship: 'Kinship Program', all: 'All Programs' };
-  const houseProgram = (h) => ((h && h.program) || '').toLowerCase() === 'kinship' ? 'kinship' : 'kl';
+  const PROGRAM_LABELS = { kl: 'KL Programs', kinship: 'Kinship Program', 'live-outs': 'Live-Outs Program', all: 'All Programs' };
+  const houseProgram = (h) => {
+    const p = ((h && h.program) || '').toLowerCase();
+    if (p === 'kinship') return 'kinship';
+    if (p === 'live-outs') return 'live-outs';
+    return 'kl';
+  };
   const houseProgramById = {};
   allHouses.forEach(h => { houseProgramById[h.id] = houseProgram(h); });
   // A client's program: their current house, otherwise the house of their latest stay
@@ -404,14 +410,15 @@ export default function Reports() {
   const payments = allPayments.filter(p => inView(clientProgramById[p.client_id] || 'kl'));
   const maintenanceRequests = allMaintenance.filter(r => inView((r.house_id && houseProgramById[r.house_id]) || 'kl'));
   // Waiting lists (DOC / Community / Treatment) are KL Programs lists
-  const waitingList = programView === 'kinship' ? [] : allWaitingList;
-  // Applicants: Admissions = KL Programs, Keys to Kinship = Kinship Program
+  const waitingList = (programView === 'kinship' || programView === 'live-outs') ? [] : allWaitingList;
+  // Applicants: Admissions = KL Programs, Keys to Kinship = Kinship Program, Live-Outs has no separate applicant pipeline
   const kinshipAsApps = allKinshipApps.map(k => ({
     id: k.id, created_at: k.created_at, status: k.status, gender: 'Kinship',
     full_name: `${k.primary_first_name || ''} ${k.primary_last_name || ''}`.trim(),
   }));
   const applications = programView === 'kl' ? allApplications
     : programView === 'kinship' ? kinshipAsApps
+    : programView === 'live-outs' ? []
     : [...allApplications, ...kinshipAsApps];
   const programHouseIds = houses.map(h => h.id);
 
@@ -829,7 +836,7 @@ export default function Reports() {
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 18, flexWrap: 'wrap' }}>
         <span style={{ fontSize: 12, color: '#52525b', textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 600 }}>Program</span>
         <div style={{ display: 'inline-flex', border: '1px solid #b8b8bf', borderRadius: 10, overflow: 'hidden' }}>
-          {['kl', 'kinship', 'all'].map(p => (
+          {['kl', 'kinship', 'live-outs', 'all'].map(p => (
             <button key={p} onClick={() => setProgramView(p)}
               style={{ padding: '8px 18px', border: 'none', borderRight: p !== 'all' ? '1px solid #b8b8bf' : 'none', cursor: 'pointer', fontSize: 14,
                 background: programView === p ? '#b22222' : '#ffffff', color: programView === p ? '#ffffff' : '#3f3f46', fontWeight: programView === p ? 600 : 400 }}>
@@ -839,6 +846,9 @@ export default function Reports() {
         </div>
         {programView === 'kinship' && houses.length === 0 && (
           <span style={{ fontSize: 13, color: '#b45309' }}>No houses are marked Kinship Program yet — set it in Houses → edit house.</span>
+        )}
+        {programView === 'live-outs' && houses.length === 0 && (
+          <span style={{ fontSize: 13, color: '#b45309' }}>No houses are marked Live-Outs Program yet — set it in Houses → edit house.</span>
         )}
       </div>
       <div style={{ display: 'flex', gap: 8, marginBottom: 28, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -877,11 +887,11 @@ export default function Reports() {
             )}
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, marginBottom: 16 }}>
-            {programView !== 'kinship' && <NameListStatCard label="Male Applicants" items={maleAppsWeekItems} accent="#2563eb" emptyText="No male applicants this week" />}
-            {programView !== 'kinship' && <NameListStatCard label="Female Applicants" items={femaleAppsWeekItems} accent="#db2777" emptyText="No female applicants this week" />}
-            {programView !== 'kl' && <NameListStatCard label="Kinship Applicants" items={kinshipAppsWeekItems} accent="#7c3aed" emptyText="No Kinship applicants this week" />}
-            {programView !== 'kinship' && <WaitlistStatCard label="Men's Waiting List" breakdown={menWaitBreakdown} accent="#2563eb" />}
-            {programView !== 'kinship' && <WaitlistStatCard label="Women's Waiting List" breakdown={womenWaitBreakdown} accent="#db2777" />}
+            {programView !== 'kinship' && programView !== 'live-outs' && <NameListStatCard label="Male Applicants" items={maleAppsWeekItems} accent="#2563eb" emptyText="No male applicants this week" />}
+            {programView !== 'kinship' && programView !== 'live-outs' && <NameListStatCard label="Female Applicants" items={femaleAppsWeekItems} accent="#db2777" emptyText="No female applicants this week" />}
+            {(programView === 'kinship' || programView === 'all') && <NameListStatCard label="Kinship Applicants" items={kinshipAppsWeekItems} accent="#7c3aed" emptyText="No Kinship applicants this week" />}
+            {programView !== 'kinship' && programView !== 'live-outs' && <WaitlistStatCard label="Men's Waiting List" breakdown={menWaitBreakdown} accent="#2563eb" />}
+            {programView !== 'kinship' && programView !== 'live-outs' && <WaitlistStatCard label="Women's Waiting List" breakdown={womenWaitBreakdown} accent="#db2777" />}
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, marginBottom: 16 }}>
             <StatCard label="Total in Program" value={inProgramWeek}

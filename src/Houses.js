@@ -466,10 +466,15 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
       .eq('client_id', moveInModal.id)
       .eq('status', 'waiting');
     if (error) { alert('Error confirming move-in: ' + error.message); setSavingMoveIn(false); return; }
-    await supabase.from('charges').insert([{
-      client_id: moveInModal.id, charge_type: 'move_in_fee', amount: 150, due_date: moveInDateValue,
-      description: 'Move-in fee', status: 'unpaid', amount_paid: 0, created_by: user?.email || null,
-    }]);
+    // Live-Outs houses have no move-in fee — everything else (including the
+    // separate Level 4 in-house house) keeps the normal $150 fee.
+    const isLiveOuts = (selected?.program || '').toLowerCase() === 'live-outs';
+    if (!isLiveOuts) {
+      await supabase.from('charges').insert([{
+        client_id: moveInModal.id, charge_type: 'move_in_fee', amount: 150, due_date: moveInDateValue,
+        description: 'Move-in fee', status: 'unpaid', amount_paid: 0, created_by: user?.email || null,
+      }]);
+    }
     await supabase.from('client_timeline').insert([{
       client_id: moveInModal.id, entry_type: 'General Note', author: user?.email || 'Staff',
       notes: `Move-in confirmed. Room type: ${moveInRoomType}.`,
@@ -888,7 +893,7 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
           <div style={s.grid2}>
             <div><label style={s.label}>House Name *</label><input value={form.name} onChange={e => set('name', e.target.value)} style={s.input} /></div>
             <div><label style={s.label}>Type</label><select value={form.type} onChange={e => set('type', e.target.value)} style={s.input}><option>Men</option><option>Women</option></select></div>
-            <div><label style={s.label}>Program</label><select value={form.program} onChange={e => set('program', e.target.value)} style={s.input}><option value="KL Programs">KL Programs</option><option value="Kinship">Kinship Program</option></select></div>
+            <div><label style={s.label}>Program</label><select value={form.program} onChange={e => set('program', e.target.value)} style={s.input}><option value="KL Programs">KL Programs</option><option value="Kinship">Kinship Program</option><option value="Live-Outs">Live-Outs Program</option></select></div>
             <div><label style={s.label}>Address</label><input value={form.address} onChange={e => set('address', e.target.value)} style={s.input} /></div>
             <div><label style={s.label}>City</label><input value={form.city} onChange={e => set('city', e.target.value)} style={s.input} /></div>
             <div><label style={s.label}>Zip</label><input value={form.zip} onChange={e => set('zip', e.target.value)} style={s.input} /></div>
@@ -921,6 +926,7 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
                       <span style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap', alignItems: 'flex-start' }}>
                         <span style={{ ...s.typeBadge, background: houseTypeBadgeColor(house.type).bg, color: houseTypeBadgeColor(house.type).color }}>{house.type}</span>
                         {(house.program || '').toLowerCase() === 'kinship' && <span style={{ ...s.typeBadge, background: '#ede9fe', color: '#7c3aed' }}>Kinship</span>}
+                        {(house.program || '').toLowerCase() === 'live-outs' && <span style={{ ...s.typeBadge, background: '#ccfbf1', color: '#0f766e' }}>Live-Outs</span>}
                       </span>
                     </div>
                     <div style={s.bedBar}><div style={s.bedBarFill(house)} /></div>
@@ -983,6 +989,7 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
                       <span style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap', alignItems: 'flex-start' }}>
                         <span style={{ ...s.typeBadge, background: houseTypeBadgeColor(house.type).bg, color: houseTypeBadgeColor(house.type).color }}>{house.type}</span>
                         {(house.program || '').toLowerCase() === 'kinship' && <span style={{ ...s.typeBadge, background: '#ede9fe', color: '#7c3aed' }}>Kinship</span>}
+                        {(house.program || '').toLowerCase() === 'live-outs' && <span style={{ ...s.typeBadge, background: '#ccfbf1', color: '#0f766e' }}>Live-Outs</span>}
                       </span>
                       {(() => {
                         const open = Math.max((house.total_beds || 0) - (house.occupied_beds || 0) - (house.pending_count || 0), 0);
@@ -1081,6 +1088,7 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
                 <div style={{ display: 'flex', gap: '8px', marginTop: '6px', flexWrap: 'wrap' }}>
                   <span style={{ ...s.typeBadge, background: houseTypeBadgeColor(selected.type).bg, color: houseTypeBadgeColor(selected.type).color }}>{selected.type}</span>
                   {(selected.program || '').toLowerCase() === 'kinship' && <span style={{ ...s.typeBadge, background: '#ede9fe', color: '#7c3aed' }}>Kinship Program</span>}
+                  {(selected.program || '').toLowerCase() === 'live-outs' && <span style={{ ...s.typeBadge, background: '#ccfbf1', color: '#0f766e' }}>Live-Outs Program</span>}
                   <span style={{ ...s.typeBadge, background: '#f3e8ff', color: '#9333ea' }}>{selected.occupied_beds || 0} active</span>
                   <span style={{ ...s.typeBadge, background: '#ffedd5', color: '#ca8a04' }}>{selected.pending_count || 0} pending</span>
                   <span style={{ ...s.typeBadge, background: '#dcfce7', color: '#16a34a' }}>{(selected.total_beds || 0) - (selected.occupied_beds || 0) - (selected.pending_count || 0)} available</span>
@@ -1140,6 +1148,7 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
                       style={{ width: '100%', background: '#f7f7f9', border: '1px solid #b8b8bf', borderRadius: '8px', padding: '8px 10px', color: '#18181b', fontSize: '14px' }}>
                       <option value="KL Programs">KL Programs</option>
                       <option value="Kinship">Kinship Program</option>
+                      <option value="Live-Outs">Live-Outs Program</option>
                     </select>
                   </div>
                   <div>

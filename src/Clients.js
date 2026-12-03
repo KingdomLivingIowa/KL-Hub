@@ -3904,6 +3904,7 @@ function Clients({ pendingClientId, onClientOpened, onBackToHouses, onBackToAdmi
                       <option>Return to Treatment</option>
                       <option>Return to Use</option>
                       <option>Asked to Leave</option>
+                      <option>Self Discharge</option>
                       <option>Incarceration</option>
                       <option>Graduate</option>
                       <option>Unknown</option>

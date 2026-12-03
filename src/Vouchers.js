@@ -437,6 +437,9 @@ function Vouchers() {
           </table>
         </div>
       )}
+      {editable && (
+        <button style={{ ...vs.primaryBtn, marginTop: '14px' }} onClick={() => setPickerFor('new')}>+ Add Voucher</button>
+      )}
       <p style={{ color: '#71717a', fontSize: '13px', marginTop: '10px' }}>
         Yellow cell = date looks wrong (hover to see why). Red expected-pay date = past due. Blue 📎 = resident uploaded from the portal. Italic name = not linked to a client yet (won't show in their portal).
       </p>
