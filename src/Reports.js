@@ -439,7 +439,11 @@ export default function Reports() {
   const femaleAppsWeekItems = appsThisWeek.filter(a => a.gender === 'Female').sort(byCreated).map(appItem);
   const kinshipAppsWeekItems = appsThisWeek.filter(a => a.gender === 'Kinship').sort(byCreated).map(appItem);
 
-  const totalBeds = houses.reduce((sum, h) => sum + (h.total_beds || 0), 0);
+  // Live-Outs houses aren't tracked by physical bed capacity — bed counts only
+  // ever reflect KL Programs + Kinship Program houses, regardless of which
+  // program tab is selected.
+  const inHouseHouseIds = new Set(allHouses.filter(h => houseProgram(h) !== 'live-outs').map(h => h.id));
+  const totalBedsInHouse = allHouses.filter(h => houseProgram(h) !== 'live-outs').reduce((sum, h) => sum + (h.total_beds || 0), 0);
 
   // Waiting lists as they were on the last day of the selected week (or today, for this week)
   const wlToday = new Date().toLocaleDateString('en-CA');
@@ -520,6 +524,9 @@ export default function Reports() {
   staySpans.forEach(sp => {
     if (sp.start <= bedDay && (!sp.end || sp.end > bedDay) && sp.house_id) houseOnBedDay[sp.id] = sp.house_id;
   });
+  // "People in Beds" only counts KL Programs + Kinship Program houses — Live-Outs
+  // residents aren't tracked against bed capacity.
+  const peopleInBedsInHouse = new Set([...inBedsOnDay].filter(id => inHouseHouseIds.has(houseOnBedDay[id])));
   const isCurrentWeek = week.start <= todayStr && todayStr <= week.end;
   // Pending (waiting to move in) can only be counted for the current week
   const pendingNow = isCurrentWeek ? clients.filter(c => c.status === 'Pending').length : 0;
@@ -895,8 +902,8 @@ export default function Reports() {
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, marginBottom: 16 }}>
             <StatCard label="Total in Program" value={inProgramWeek}
-              sub={`Housed this week${pendingNow ? ` + ${pendingNow} pending` : ''} · ${totalBeds} beds total`} accent="#b22222" />
-            <StatCard label="People in Beds" value={inBedsOnDay.size} sub={`On ${fmtBedDay}`} accent="#0d9488" />
+              sub={`Housed this week${pendingNow ? ` + ${pendingNow} pending` : ''}${programView !== 'live-outs' ? ` · ${totalBedsInHouse} beds total` : ''}`} accent="#b22222" />
+            {programView !== 'live-outs' && <StatCard label="People in Beds" value={peopleInBedsInHouse.size} sub={`On ${fmtBedDay}`} accent="#0d9488" />}
             <NameListStatCard label="Move Ins This Week" items={moveInsWeekItems} accent="#16a34a" emptyText="No move ins this week" />
             <NameListStatCard label="Not Employed & Not on Disability" items={notEmployedNoDisabilityItems} accent="#dc2626" emptyText="No one in this group this week"
               footnote={notEmployedNoAnswer > 0 ? `${notEmployedNoAnswer} other resident${notEmployedNoAnswer === 1 ? '' : 's'} not counted: missing a job or disability answer` : null} />
