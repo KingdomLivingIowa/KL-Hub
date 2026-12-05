@@ -2386,6 +2386,14 @@ function Clients({ pendingClientId, onClientOpened, onBackToHouses, onBackToAdmi
           clientId: selected.id,
         });
       }
+      if (entryType === 'Infraction') {
+        await sendHouseNotification({
+          houseId: selected.house_id,
+          type: NOTIF_TYPES.CLIENT_INFRACTION,
+          message: `Infraction logged for ${selected.full_name}${entryForm.severity ? ` (${entryForm.severity})` : ''}`,
+          clientId: selected.id,
+        });
+      }
     }
 
     setShowAddEntry(false);
