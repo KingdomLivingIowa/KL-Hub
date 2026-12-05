@@ -680,7 +680,12 @@ const memberships = allMemberships.filter(m => !houseConvIds.has(m.conversation_
     canSeeUserManagement,
     isParoleOfficer,
     canSeeMaintenancePage,
+    isHeadHouseManager,
   } = useUser();
+
+  // Staff vacation requests are only for management to review/approve — regular
+  // house managers shouldn't see the pending count or the Staff Vacation tab.
+  const canSeeVacationRequests = hasFullAccess || isHeadHouseManager;
 
   useEffect(() => {
     fetchCounts();
@@ -796,7 +801,7 @@ const memberships = allMemberships.filter(m => !houseConvIds.has(m.conversation_
                     {item.id === 'maintenance' && counts.maintenanceOpen > 0 && (
                       <span style={styles.badge}>{counts.maintenanceOpen}</span>
                     )}
-                    {item.id === 'calendars' && counts.vacationPending > 0 && (
+                    {item.id === 'calendars' && canSeeVacationRequests && counts.vacationPending > 0 && (
                       <span style={styles.badge}>{counts.vacationPending}</span>
                     )}
                   </button>

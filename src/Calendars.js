@@ -921,8 +921,13 @@ export function NotificationsBell({ userId }) {
 export default function Calendars() {
   const [activeTab, setActiveTab] = useState('movein');
   const [pendingVacationCount, setPendingVacationCount] = useState(0);
+  const { hasFullAccess, isHeadHouseManager } = useUser();
+  // Staff vacation requests are only for management to review/approve — regular
+  // house managers shouldn't see the tab, the pending count, or anyone's requests.
+  const canSeeVacationRequests = hasFullAccess || isHeadHouseManager;
 
   useEffect(() => {
+    if (!canSeeVacationRequests) return;
     const fetchPending = async () => {
       const { count } = await supabase.from('vacation_requests').select('id', { count: 'exact', head: true }).eq('status', 'pending');
       setPendingVacationCount(count || 0);
@@ -933,25 +938,27 @@ export default function Calendars() {
         () => fetchPending())
       .subscribe();
     return () => { supabase.removeChannel(channel); };
-  }, []);
+  }, [canSeeVacationRequests]);
 
   return (
     <div style={{ fontFamily: "'Inter', 'system-ui', sans-serif" }}>
       <div style={{ display: 'flex', gap: 8, marginBottom: 28, flexWrap: 'wrap' }}>
         <button style={s.tabBtn(activeTab === 'movein')} onClick={() => setActiveTab('movein')}>Move-In Calendar</button>
         <button style={s.tabBtn(activeTab === 'org')} onClick={() => setActiveTab('org')}>Org Events</button>
-        <button style={s.tabBtn(activeTab === 'vacation')} onClick={() => setActiveTab('vacation')}>
-          Staff Vacation
-          {pendingVacationCount > 0 && (
-            <span style={{ marginLeft: 6, background: '#fee2e2', color: '#b22222', border: '1px solid #b22222', borderRadius: 10, padding: '1px 6px', fontSize: 11, fontWeight: 700 }}>
-              {pendingVacationCount}
-            </span>
-          )}
-        </button>
+        {canSeeVacationRequests && (
+          <button style={s.tabBtn(activeTab === 'vacation')} onClick={() => setActiveTab('vacation')}>
+            Staff Vacation
+            {pendingVacationCount > 0 && (
+              <span style={{ marginLeft: 6, background: '#fee2e2', color: '#b22222', border: '1px solid #b22222', borderRadius: 10, padding: '1px 6px', fontSize: 11, fontWeight: 700 }}>
+                {pendingVacationCount}
+              </span>
+            )}
+          </button>
+        )}
       </div>
       {activeTab === 'movein' && <MoveInCalendar />}
       {activeTab === 'org' && <OrgEventsCalendar />}
-      {activeTab === 'vacation' && <VacationCalendar />}
+      {activeTab === 'vacation' && canSeeVacationRequests && <VacationCalendar />}
     </div>
   );
 }
