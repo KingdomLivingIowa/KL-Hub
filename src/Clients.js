@@ -2845,7 +2845,7 @@ function Clients({ pendingClientId, onClientOpened, onBackToHouses, onBackToAdmi
                   </button>
                 )}
                 {hasFullAccess && <MoveToButton client={selected} onSelect={(ns) => openStatusModal(selected, ns)} />}
-                {selected.email && hasFullAccess && <InvitePortalButton client={selected} />}
+                {selected.email && (hasFullAccess || isHouseManagerRole) && <InvitePortalButton client={selected} />}
                 <button onClick={() => { setSelected(null); setEditingField(null); setEditingName(null); }} style={st.closeBtn}>×</button>
               </div>
             </div>
