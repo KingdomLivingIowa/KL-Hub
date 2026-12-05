@@ -181,6 +181,11 @@ function DashboardHome({ counts, currentUser }) {
       ? (crises || []).filter(c => assignedHouseIds.includes(c.clients?.house_id))
       : (crises || []);
 
+    const { data: discharges } = await supabase.from('client_timeline').select('id, created_at, notes, clients(full_name, house_id)').eq('entry_type', 'Discharge').gte('created_at', iso).order('created_at', { ascending: false });
+    const filteredDischarges = isHouseManagerRole && assignedHouseIds.length > 0
+      ? (discharges || []).filter(c => assignedHouseIds.includes(c.clients?.house_id))
+      : (discharges || []);
+
     const now = new Date();
     const dayOfWeek = now.getDay();
     const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
@@ -204,6 +209,15 @@ function DashboardHome({ counts, currentUser }) {
           level: c.severity === 'High' ? 'high' : c.severity === 'Medium' ? 'medium' : 'low',
           label: `Crisis — ${c.clients?.full_name || 'Unknown'}`,
           sublabel: c.severity ? `${c.severity} severity` : null,
+          time: c.created_at,
+        })),
+      ...filteredDischarges
+        .filter(c => !readKeys.has(`alert-discharge-${c.id}`))
+        .map(c => ({
+          id: `alert-discharge-${c.id}`, type: 'discharge',
+          level: 'high',
+          label: `Discharge — ${c.clients?.full_name || 'Unknown'}`,
+          sublabel: c.notes ? c.notes.slice(0, 120) : null,
           time: c.created_at,
         })),
       ...(noCheckIn.length > 0 && !readKeys.has('alert-no-checkin') ? [{

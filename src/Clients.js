@@ -510,7 +510,7 @@ const STATUS_FLOW = {
   'Archived': ['Applied', 'Accepted', 'Waiting List', 'Pending', 'Active', 'Discharged', 'Denied'],
 };
 
-const ENTRY_TYPES = ['UA', 'Crisis', 'Infraction', 'Meeting', 'Mood Check-In', 'Check-In', 'General Note', 'Jobs Applied For', 'Weekly Check-In'];
+const ENTRY_TYPES = ['UA', 'Crisis', 'Infraction', 'Discharge', 'Meeting', 'Mood Check-In', 'Check-In', 'General Note', 'Jobs Applied For', 'Weekly Check-In'];
 
 const PRIMARY_TABS = ['overview', 'payments', 'UAs', 'meetings', 'chores', 'medications', 'timeline'];
 const MORE_TABS = ['stays', 'forms', 'application', 'documents', 'notes'];
@@ -1926,6 +1926,7 @@ function Clients({ pendingClientId, onClientOpened, onBackToHouses, onBackToAdmi
     if (type === 'Batch UA') return '#0d9488';
     if (type === 'Crisis') return '#e24b4a';
     if (type === 'Infraction') return '#dc2626';
+    if (type === 'Discharge') return '#dc2626';
     if (type === 'Event Attendance') return '#2563eb';
     if (type === 'Meeting') return '#2563eb';
     if (type === 'Mood Check-In') return '#ba7517';
@@ -1945,7 +1946,7 @@ function Clients({ pendingClientId, onClientOpened, onBackToHouses, onBackToAdmi
     if (!entries?.length) { alert('No entries found for the selected range.'); return; }
 
     const typeColors = {
-      'Crisis': '#dc2626', 'Infraction': '#dc2626', 'UA': '#db2777',
+      'Crisis': '#dc2626', 'Infraction': '#dc2626', 'Discharge': '#dc2626', 'UA': '#db2777',
       'Meeting': '#2563eb', 'Mood Check-In': '#ba7517', 'Check-In': '#9333ea',
       'General Note': '#b45309', 'Chores': '#0d9488', 'Weekly Check-In': '#7c3aed',
       'Weekly Reflection': '#7c3aed', 'House Check-In': '#7f77dd', 'Batch UA': '#0d9488',
@@ -2383,14 +2384,6 @@ function Clients({ pendingClientId, onClientOpened, onBackToHouses, onBackToAdmi
           houseId: selected.house_id,
           type: NOTIF_TYPES.CLIENT_CRISIS,
           message: `Crisis entry logged for ${selected.full_name}${entryForm.severity ? ` (${entryForm.severity})` : ''}`,
-          clientId: selected.id,
-        });
-      }
-      if (entryType === 'Infraction') {
-        await sendHouseNotification({
-          houseId: selected.house_id,
-          type: NOTIF_TYPES.CLIENT_INFRACTION,
-          message: `Infraction logged for ${selected.full_name}${entryForm.severity ? ` (${entryForm.severity})` : ''}`,
           clientId: selected.id,
         });
       }
@@ -3079,7 +3072,7 @@ function Clients({ pendingClientId, onClientOpened, onBackToHouses, onBackToAdmi
                 if (!h) return null;
                 const fmt = (d) => new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
                 const fmtFull = (d) => new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-                const tColors = { 'Crisis': '#dc2626', 'Infraction': '#dc2626', 'UA': '#db2777', 'Meeting': '#2563eb', 'Mood Check-In': '#ba7517', 'Check-In': '#9333ea', 'General Note': '#b45309', 'Chores': '#0d9488', 'Weekly Reflection': '#7c3aed', 'House Check-In': '#7f77dd', 'Batch UA': '#0d9488', 'Event Attendance': '#2563eb' };
+                const tColors = { 'Crisis': '#dc2626', 'Infraction': '#dc2626', 'Discharge': '#dc2626', 'UA': '#db2777', 'Meeting': '#2563eb', 'Mood Check-In': '#ba7517', 'Check-In': '#9333ea', 'General Note': '#b45309', 'Chores': '#0d9488', 'Weekly Reflection': '#7c3aed', 'House Check-In': '#7f77dd', 'Batch UA': '#0d9488', 'Event Attendance': '#2563eb' };
                 const titles = { timeline: 'Timeline Entries', checkins: 'Weekly Check-Ins', forms: 'Forms Submitted', balance: 'Charges & Payments' };
 
                 return (
@@ -3428,7 +3421,7 @@ function Clients({ pendingClientId, onClientOpened, onBackToHouses, onBackToAdmi
                     <>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                         {timeline.map(entry => (
-                          <div key={entry.id} style={{ ...st.timelineCard, ...(entry.entry_type === 'Infraction' ? { borderLeft: '3px solid #dc2626', background: '#fee2e2' } : {}) }}>
+                          <div key={entry.id} style={{ ...st.timelineCard, ...(entry.entry_type === 'Infraction' || entry.entry_type === 'Discharge' ? { borderLeft: '3px solid #dc2626', background: '#fee2e2' } : {}) }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px' }}>
                               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                                 <div style={{ width: '10px', height: '10px', borderRadius: '50%', background: entryColor(entry.entry_type), flexShrink: 0 }} />
@@ -3510,7 +3503,7 @@ function Clients({ pendingClientId, onClientOpened, onBackToHouses, onBackToAdmi
                       <select value={pdfRange.eventType} onChange={e => setPdfRange(p => ({ ...p, eventType: e.target.value }))}
                         style={{ width: '100%', background: '#f7f7f9', border: '1px solid #b8b8bf', borderRadius: '8px', padding: '8px 12px', color: '#18181b', fontSize: '14px', marginBottom: '20px', boxSizing: 'border-box' }}>
                         <option value="All">All Event Types</option>
-                        {['UA', 'Crisis', 'Infraction', 'Meeting', 'Chores', 'Mood Check-In', 'Check-In', 'General Note', 'Jobs Applied For', 'Weekly Check-In', 'Weekly Reflection', 'House Check-In', 'Batch UA', 'Event Attendance'].map(t => <option key={t}>{t}</option>)}
+                        {['UA', 'Crisis', 'Infraction', 'Discharge', 'Meeting', 'Chores', 'Mood Check-In', 'Check-In', 'General Note', 'Jobs Applied For', 'Weekly Check-In', 'Weekly Reflection', 'House Check-In', 'Batch UA', 'Event Attendance'].map(t => <option key={t}>{t}</option>)}
                       </select>
                       <div style={{ display: 'flex', gap: '10px' }}>
                         <button onClick={() => setShowTimelinePDFModal(false)}
