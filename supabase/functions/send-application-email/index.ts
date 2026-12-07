@@ -98,11 +98,12 @@ async function getGmailAccessToken(): Promise<string | null> {
         assertion: jwt,
       }),
     });
-    const data = await res.json();
+    const text = await res.text();
+    console.log('Google token response status:', res.status, 'body:', text.slice(0, 500));
     if (!res.ok) {
-      console.error('Google token error:', JSON.stringify(data));
       return null;
     }
+    const data = JSON.parse(text);
     return data.access_token;
   } catch (err) {
     console.error('getGmailAccessToken error:', err);
@@ -127,17 +128,22 @@ async function insertIntoSentFolder(to: string, subject: string, html: string) {
 
     const raw = base64url(rawMessage);
 
+    const insertUrl = `https://www.googleapis.com/gmail/v1/users/me/messages/import`;
+    console.log('Gmail insert request URL:', insertUrl, 'token prefix:', accessToken.slice(0, 15));
     const res = await fetch(
-      `https://gmail.googleapis.com/gmail/v1/users/${encodeURIComponent(GMAIL_IMPERSONATE)}/messages/insert`,
+      insertUrl,
       {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ raw, labelIds: ['SENT'], internalDateSource: 'dateHeader' }),
       },
     );
-    const data = await res.json();
-    if (!res.ok) console.error('Gmail insert error:', JSON.stringify(data));
-    else console.log('Archived to Sent folder, Gmail message id:', data.id);
+    const text = await res.text();
+    console.log('Gmail insert response status:', res.status, 'content-type:', res.headers.get('content-type'), 'body:', text.slice(0, 1500));
+    if (res.ok) {
+      const data = JSON.parse(text);
+      console.log('Archived to Sent folder, Gmail message id:', data.id);
+    }
   } catch (err) {
     console.error('insertIntoSentFolder error:', err);
   }
