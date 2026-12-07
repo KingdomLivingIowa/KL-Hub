@@ -7,6 +7,19 @@ const SUPABASE_URL = 'https://pmvxnetpbxuzkrxitioc.supabase.co';
 const PAGE_SIZE = 25;
 const PAUSE_EMAILS_KEY = 'kl_pause_application_emails';
 
+// "Correspondence Contact" is a free-text field ("Name & Email") on the
+// application, so applicants often type something like "Jane Doe
+// jane@example.com" instead of a clean address. Resend rejects anything
+// that isn't exactly "email@example.com" or "Name <email@example.com>", so
+// pull just the email address out of whatever was typed. Returns null if no
+// email-looking substring is found, so callers can fall back to app.email.
+const extractEmail = (text) => {
+  if (!text) return null;
+  const match = String(text).match(/[^\s<>,;()]+@[^\s<>,;()]+\.[^\s<>,;()]+/);
+  if (!match) return null;
+  return match[0].replace(/[.,;:)\]]+$/, '');
+};
+
 function Admissions({ onOpenClient }) {
   const { isAdmin } = useUser();
   const [applications, setApplications] = useState([]);
@@ -397,7 +410,7 @@ function Admissions({ onOpenClient }) {
     }
 
     // Send email
-    const emailTo = app.correspondence_contact || app.email;
+    const emailTo = extractEmail(app.correspondence_contact) || app.email;
     // email send
     if (emailTo && !emailsPaused) {
       try {
@@ -579,7 +592,7 @@ function Admissions({ onOpenClient }) {
     const { data: cur } = await supabase.from('clients').select('id, status, full_name, email').eq('id', existingClient.id).maybeSingle();
     const curStatus = cur?.status || existingClient.status;
     const fullName = cur?.full_name || existingClient.full_name || `${app.first_name || ''} ${app.last_name || ''}`.trim();
-    const emailAddr = app.correspondence_contact || app.email || cur?.email || existingClient.email;
+    const emailAddr = extractEmail(app.correspondence_contact) || app.email || cur?.email || existingClient.email;
 
     let statusNote = '';
     let newAppStatus = 'pending';
@@ -1350,9 +1363,14 @@ function Admissions({ onOpenClient }) {
               <p style={{ color: '#4b5563', fontSize: '14px', margin: '0 0 6px' }}>
                 This changes the wording of the email — "you" if it's going straight to {fullName || 'the applicant'}, or their name if it's going to someone writing on their behalf.
               </p>
-              {(app.correspondence_contact || app.email) && (
+              {(extractEmail(app.correspondence_contact) || app.email) && (
                 <p style={{ color: '#6b7280', fontSize: '12px', margin: '0 0 18px' }}>
-                  Sending to: {app.correspondence_contact || app.email}
+                  Sending to: {extractEmail(app.correspondence_contact) || app.email}
+                  {app.correspondence_contact && !extractEmail(app.correspondence_contact) && (
+                    <span style={{ color: '#dc2626', fontWeight: 600 }}>
+                      {' '}— ⚠️ could not find a valid email in "Correspondence Contact" ({app.correspondence_contact}); falling back to the application email.
+                    </span>
+                  )}
                 </p>
               )}
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
