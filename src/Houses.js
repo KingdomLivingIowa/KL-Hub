@@ -317,7 +317,7 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
         setHouses([]); setAllResidents([]);
         return;
       }
-      const [{ data: housesData }, { data: clientsData }, { data: pendingMoveOuts }, { data: approvedMoveOuts }] = await Promise.all([
+      const [{ data: housesData }, { data: clientsData }, { data: pendingMoveOuts }, { data: approvedMoveOuts }, { data: pendingOvernights }] = await Promise.all([
         query,
         supabase.from('clients').select('id, full_name, first_name, last_name, status, level, start_date, phone, staff_notes, house_id, room_type, room_id, bed_number, expected_move_in_date, photo_url').in('status', ['Active', 'Pending']).order('full_name'),
         supabase.from('move_out_requests').select('house_id').eq('status', 'pending'),
@@ -325,9 +325,12 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
           .eq('status', 'approved')
           .gte('requested_move_out_date', new Date().toISOString().split('T')[0])
           .order('requested_move_out_date', { ascending: true }),
+        supabase.from('overnight_requests').select('house_id').eq('status', 'pending'),
       ]);
       const moveOutCountMap = {};
       (pendingMoveOuts || []).forEach(r => { moveOutCountMap[r.house_id] = (moveOutCountMap[r.house_id] || 0) + 1; });
+      const overnightCountMap = {};
+      (pendingOvernights || []).forEach(r => { overnightCountMap[r.house_id] = (overnightCountMap[r.house_id] || 0) + 1; });
       const approvedMoveOutMap = {};
       (approvedMoveOuts || []).forEach(r => {
         if (!approvedMoveOutMap[r.house_id]) approvedMoveOutMap[r.house_id] = [];
@@ -349,6 +352,7 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
         occupied_beds: clientsWithBalance.filter(c => c.house_id === h.id && c.status === 'Active').length,
         pending_count: clientsWithBalance.filter(c => c.house_id === h.id && c.status === 'Pending').length,
         pending_move_out_count: moveOutCountMap[h.id] || 0,
+        pending_overnight_count: overnightCountMap[h.id] || 0,
         approved_move_outs: approvedMoveOutMap[h.id] || [],
       }));
       setHouses(enriched);
@@ -372,6 +376,7 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'houses' }, () => loadAllData(true))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'clients' }, () => loadAllData(true))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'move_out_requests' }, () => loadAllData(true))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'overnight_requests' }, () => loadAllData(true))
       .subscribe();
     return () => { supabase.removeChannel(channel); };
   }, [loadAllData]);
@@ -955,6 +960,15 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
                           borderRadius: '20px', padding: '3px 10px', fontSize: '12px', fontWeight: '600',
                         }}>
                           🚪 {house.pending_move_out_count} pending move-out{house.pending_move_out_count !== 1 ? 's' : ''}
+                        </span>
+                      )}
+                      {house.pending_overnight_count > 0 && (
+                        <span style={{
+                          display: 'inline-flex', alignItems: 'center', gap: '5px', marginTop: '8px', marginRight: '6px',
+                          background: '#ede9fe', border: '1px solid #7c3aed', color: '#7c3aed',
+                          borderRadius: '20px', padding: '3px 10px', fontSize: '12px', fontWeight: '600',
+                        }}>
+                          🌙 {house.pending_overnight_count} pending overnight{house.pending_overnight_count !== 1 ? 's' : ''}
                         </span>
                       )}
                       {(house.approved_move_outs || []).map((mo, i) => (
