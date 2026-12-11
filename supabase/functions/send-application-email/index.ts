@@ -111,14 +111,14 @@ async function getGmailAccessToken(): Promise<string | null> {
   }
 }
 
-async function insertIntoSentFolder(to: string, subject: string, html: string) {
+async function insertIntoSentFolder(to: string[], subject: string, html: string) {
   try {
     const accessToken = await getGmailAccessToken();
     if (!accessToken) return;
 
     const rawMessage =
       `From: Kingdom Living Iowa Admissions <${FROM}>\r\n` +
-      `To: ${to}\r\n` +
+      `To: ${to.join(', ')}\r\n` +
       `Subject: ${subject}\r\n` +
       `Date: ${new Date().toUTCString()}\r\n` +
       `MIME-Version: 1.0\r\n` +
@@ -155,7 +155,14 @@ serve(async (req) => {
   }
 
   try {
-    const { type, email, full_name, disability_walking, disability_dressing, balance, recipient_type } = await req.json();
+    const { type, email, emails, full_name, disability_walking, disability_dressing, balance, recipient_type } = await req.json();
+
+    // Accept either a single `email` string (older callers) or an `emails`
+    // array (current Admissions.js, which can send to both the applicant's
+    // "Correspondence Contact" and their own "Email" field when they differ).
+    const recipientList: string[] = Array.isArray(emails) && emails.length
+      ? emails
+      : (email ? [email] : []);
 
     // 'client' = addressed directly to the applicant ("you"/"your").
     // 'third_party' = addressed to someone writing on the applicant's behalf,
@@ -251,12 +258,18 @@ serve(async (req) => {
       });
     }
 
+    if (!recipientList.length) {
+      return new Response(JSON.stringify({ error: 'No valid recipient email provided.' }), {
+        status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
     const wrappedHtml = wrap(html);
 
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: FROM, to: [email], subject, html: wrappedHtml }),
+      body: JSON.stringify({ from: FROM, to: recipientList, subject, html: wrappedHtml }),
     });
 
     const data = await res.json();
@@ -265,7 +278,7 @@ serve(async (req) => {
     // Archive a copy into admissions@kingdomlivingia.com's own Gmail Sent
     // folder. This never blocks or fails the actual send to the applicant.
     if (res.ok) {
-      await insertIntoSentFolder(email, subject, wrappedHtml);
+      await insertIntoSentFolder(recipientList, subject, wrappedHtml);
     }
 
     return new Response(JSON.stringify(data), {

@@ -20,6 +20,25 @@ const extractEmail = (text) => {
   return match[0].replace(/[.,;:)\]]+$/, '');
 };
 
+// Applicants sometimes put their real email in the "Email" question but
+// leave "Correspondence Contact" as just a name (or vice versa), or the two
+// fields legitimately point at different people (e.g. the applicant's own
+// email plus a case manager's). Send to every distinct valid address found
+// across the candidates, rather than picking just one.
+const recipientEmails = (...candidates) => {
+  const seen = new Set();
+  const result = [];
+  for (const raw of candidates) {
+    const addr = extractEmail(raw);
+    if (!addr) continue;
+    const key = addr.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(addr);
+  }
+  return result;
+};
+
 function Admissions({ onOpenClient }) {
   const { isAdmin } = useUser();
   const [applications, setApplications] = useState([]);
@@ -409,10 +428,12 @@ function Admissions({ onOpenClient }) {
       }
     }
 
-    // Send email
-    const emailTo = extractEmail(app.correspondence_contact) || app.email;
+    // Send email — to every distinct address found in Correspondence Contact
+    // and the application's own Email field, since applicants sometimes fill
+    // one but not the other.
+    const emailRecipients = recipientEmails(app.correspondence_contact, app.email);
     // email send
-    if (emailTo && !emailsPaused) {
+    if (emailRecipients.length && !emailsPaused) {
       try {
         const { data: { session } } = await supabase.auth.getSession();
         const authToken = session?.access_token || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBtdnhuZXRwYnh1emtyeGl0aW9jIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzUyNjE1NDcsImV4cCI6MjA5MDgzNzU0N30.IRRDTmFc3Ew1GWk69q0pSRTezsJOskK43yklIK4h2Xc';
@@ -439,7 +460,7 @@ function Admissions({ onOpenClient }) {
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
           body: JSON.stringify({
             type: emailType,
-            email: emailTo,
+            emails: emailRecipients,
             full_name: fullName,
             disability_walking: disabilityWalking,
             disability_dressing: disabilityDressing,
@@ -592,7 +613,7 @@ function Admissions({ onOpenClient }) {
     const { data: cur } = await supabase.from('clients').select('id, status, full_name, email').eq('id', existingClient.id).maybeSingle();
     const curStatus = cur?.status || existingClient.status;
     const fullName = cur?.full_name || existingClient.full_name || `${app.first_name || ''} ${app.last_name || ''}`.trim();
-    const emailAddr = extractEmail(app.correspondence_contact) || app.email || cur?.email || existingClient.email;
+    const emailRecipients = recipientEmails(app.correspondence_contact, app.email, cur?.email, existingClient.email);
 
     let statusNote = '';
     let newAppStatus = 'pending';
@@ -624,7 +645,7 @@ function Admissions({ onOpenClient }) {
       }
       newAppStatus = destination;
 
-      if (emailAddr && !emailsPaused && subType) {
+      if (emailRecipients.length && !emailsPaused && subType) {
         try {
           const { data: { session } } = await supabase.auth.getSession();
           const authToken = session?.access_token || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBtdnhuZXRwYnh1emtyeGl0aW9jIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzUyNjE1NDcsImV4cCI6MjA5MDgzNzU0N30.IRRDTmFc3Ew1GWk69q0pSRTezsJOskK43yklIK4h2Xc';
@@ -639,7 +660,7 @@ function Admissions({ onOpenClient }) {
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
             body: JSON.stringify({
               type: subType,
-              email: emailAddr,
+              emails: emailRecipients,
               full_name: fullName,
               disability_walking: disabilityWalking,
               disability_dressing: disabilityDressing,
@@ -1363,16 +1384,20 @@ function Admissions({ onOpenClient }) {
               <p style={{ color: '#4b5563', fontSize: '14px', margin: '0 0 6px' }}>
                 This changes the wording of the email — "you" if it's going straight to {fullName || 'the applicant'}, or their name if it's going to someone writing on their behalf.
               </p>
-              {(extractEmail(app.correspondence_contact) || app.email) && (
-                <p style={{ color: '#6b7280', fontSize: '12px', margin: '0 0 18px' }}>
-                  Sending to: {extractEmail(app.correspondence_contact) || app.email}
-                  {app.correspondence_contact && !extractEmail(app.correspondence_contact) && (
-                    <span style={{ color: '#dc2626', fontWeight: 600 }}>
-                      {' '}— ⚠️ could not find a valid email in "Correspondence Contact" ({app.correspondence_contact}); falling back to the application email.
-                    </span>
-                  )}
-                </p>
-              )}
+              {(() => {
+                const recipients = recipientEmails(app.correspondence_contact, app.email);
+                if (!recipients.length) return null;
+                return (
+                  <p style={{ color: '#6b7280', fontSize: '12px', margin: '0 0 18px' }}>
+                    Sending to: {recipients.join(', ')}
+                    {app.correspondence_contact && !extractEmail(app.correspondence_contact) && (
+                      <span style={{ color: '#dc2626', fontWeight: 600 }}>
+                        {' '}— ⚠️ could not find a valid email in "Correspondence Contact" ({app.correspondence_contact}); using the application email instead.
+                      </span>
+                    )}
+                  </p>
+                );
+              })()}
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                 <button onClick={() => { setRecipientPrompt(null); sendTemplatedEmail(app, recipientPrompt.emailType, 'client'); }}
                   style={{ padding: '12px 14px', background: '#dbeafe', border: '1px solid #2563eb', borderRadius: '8px', color: '#2563eb', fontSize: '14px', cursor: 'pointer', fontWeight: '600', textAlign: 'left' }}>
