@@ -1829,24 +1829,57 @@ function MergeWizard({ app, existingClient, existingBalance, onClose, onMerge })
     { key: 'first_name', label: 'First Name', appKey: 'first_name' },
     { key: 'last_name', label: 'Last Name', appKey: 'last_name' },
     { key: 'date_of_birth', label: 'Date of Birth', appKey: 'date_of_birth' },
+    { key: 'ssn', label: 'SSN', appKey: 'ssn' },
     { key: 'email', label: 'Email', appKey: 'email' },
     { key: 'phone', label: 'Phone', appKey: 'phone' },
     { key: 'gender', label: 'Gender', appKey: 'assigned_sex' },
     { key: 'ethnicity', label: 'Ethnicity', appKey: 'ethnicity' },
     { key: 'marital_status', label: 'Marital Status', appKey: 'marital_status' },
+    { key: 'present_residence', label: 'Present Residence', appKey: 'present_residence' },
+    { key: 'application_type', label: 'Program', appKey: 'program' },
+    { key: 'personal_status', label: 'Current Situation', appKey: 'current_situation' },
     { key: 'emergency_contact_name', label: 'Emergency Contact Name', appKey: 'emergency_contact_name' },
     { key: 'emergency_contact_phone', label: 'Emergency Contact Phone', appKey: 'emergency_contact_phone' },
     { key: 'emergency_contact_relationship', label: 'Emergency Contact Relationship', appKey: 'emergency_contact_relationship' },
     { key: 'po_name', label: 'PO Name', appKey: 'po_name' },
     { key: 'po_phone', label: 'PO Phone', appKey: 'po_phone' },
     { key: 'po_email', label: 'PO Email', appKey: 'po_email' },
-    { key: 'substance_history', label: 'Substance History', appKey: 'substance_history' },
-    { key: 'drug_of_choice', label: 'Drug of Choice', appKey: 'drug_of_choice' },
-    { key: 'sober_date', label: 'Sober Date', appKey: 'sober_date' },
-    { key: 'treatment_history', label: 'Treatment History', appKey: 'treatment_history' },
     { key: 'on_probation', label: 'On Probation', appKey: 'on_probation' },
     { key: 'on_parole', label: 'On Parole', appKey: 'on_parole' },
     { key: 'sex_offender', label: 'Sex Offender', appKey: 'sex_offender' },
+    { key: 'criminal_history', label: 'Criminal History', appKey: 'criminal_history' },
+    { key: 'substance_history', label: 'Substance History', appKey: 'substance_history' },
+    { key: 'drug_of_choice', label: 'Drug of Choice', appKey: 'drug_of_choice' },
+    { key: 'sober_date', label: 'Sober Date', appKey: 'sober_date' },
+    { key: 'oud', label: 'OUD Diagnosis', appKey: 'oud_diagnosis' },
+    { key: 'recovery_meetings', label: 'Recovery Meetings', appKey: 'recovery_meetings' },
+    { key: 'treatment_history', label: 'Attended Treatment', appKey: 'attended_treatment' },
+    { key: 'client_notes', label: 'Applicant Notes', appKey: 'client_notes' },
+  ];
+
+  // Questions asked on the application that don't have a dedicated column on
+  // the client record (one-time intake details, not ongoing client fields).
+  // Shown read-only for reference during merge — not written back to `clients`.
+  const READ_ONLY_APP_FIELDS = [
+    { label: 'Has Social Security Card?', appKey: 'has_ss_card' },
+    { label: 'Lived Here Before?', appKey: 'lived_here_before' },
+    { label: 'Has ID?', appKey: 'has_id' },
+    { label: 'On Disability?', appKey: 'on_disability' },
+    { label: 'Difficulty Concentrating/Memory?', appKey: 'disability_concentrating' },
+    { label: 'Difficulty Walking/Stairs?', appKey: 'disability_walking' },
+    { label: 'Difficulty Dressing/Bathing?', appKey: 'disability_dressing' },
+    { label: 'Able to Work?', appKey: 'able_to_work' },
+    { label: 'Agrees to Volunteer?', appKey: 'agree_to_volunteer' },
+    { label: 'Allergy Info', appKey: 'allergy_info' },
+    { label: 'Doctor Info', appKey: 'doctor_info' },
+    { label: 'Employment Status', appKey: 'employment_status' },
+    { label: 'Employer Name', appKey: 'employer_name' },
+    { label: 'Collateral Contacts', appKey: 'collateral_contacts' },
+    { label: 'Sex Offense Details', appKey: 'sex_offense_details' },
+    { label: 'Form Completed By', appKey: 'form_completed_by' },
+    { label: 'Agrees to Rules?', appKey: 'agree_to_rules' },
+    { label: 'Agrees to KL Levels?', appKey: 'agree_to_levels' },
+    { label: 'Signature', appKey: 'signature' },
   ];
 
   // Initialize merged values — prefer existing client, fill gaps with app
@@ -1977,6 +2010,25 @@ function MergeWizard({ app, existingClient, existingBalance, onClose, onMerge })
               </div>
             );
           })}
+        </div>
+
+        {/* Other application answers — reference only, not stored on the client record */}
+        <div style={{ borderTop: '1px solid #c9c9cf', background: '#fafafa' }}>
+          <p style={{ color: '#71717a', fontSize: '11px', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.7px', margin: 0, padding: '10px 24px 6px' }}>
+            Other application answers (reference only — not saved to the client profile)
+          </p>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '2px 24px', padding: '0 24px 14px' }}>
+            {READ_ONLY_APP_FIELDS.map(f => {
+              const val = app[f.appKey];
+              if (!val) return null;
+              return (
+                <div key={f.appKey} style={{ padding: '6px 0', borderBottom: '1px solid #e4e4e8' }}>
+                  <p style={{ color: '#71717a', fontSize: '11px', margin: '0 0 2px' }}>{f.label}</p>
+                  <p style={{ color: '#3f3f46', fontSize: '13px', margin: 0, whiteSpace: 'pre-wrap' }}>{val}</p>
+                </div>
+              );
+            })}
+          </div>
         </div>
 
         {/* Where should this client's profile go? */}
