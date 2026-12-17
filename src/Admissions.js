@@ -44,6 +44,12 @@ function Admissions({ onOpenClient }) {
   const [applications, setApplications] = useState([]);
   const [clients, setClients] = useState([]);
   const [loading, setLoading] = useState(true);
+  // Live, up-to-the-minute "owes a past balance" amount per matched client id,
+  // recomputed from charges/payments whenever applications or clients reload —
+  // the "past_balance" auto_flag text on the application itself is just a
+  // one-time snapshot taken when the application was auto-processed, so it
+  // goes stale the moment the client makes another payment.
+  const [liveBalances, setLiveBalances] = useState({});
 
   // When on, "Accept"/"Deny" still updates records and creates client profiles
   // as normal — it just skips sending the applicant email. Useful for
@@ -257,7 +263,7 @@ function Admissions({ onOpenClient }) {
       for (let from = 0; from < 200000; from += 1000) {
         const { data: page, error: clientsError } = await supabase
           .from('clients')
-          .select('id, first_name, last_name, date_of_birth, ssn, email, application_id, status')
+          .select('id, first_name, last_name, date_of_birth, ssn, email, application_id, status, balance')
           .order('id')
           .range(from, from + 999);
         if (clientsError) { console.error('Error loading clients:', clientsError); break; }
@@ -727,6 +733,62 @@ function Admissions({ onOpenClient }) {
     return null;
   };
 
+  // Recompute live "past balance" amounts for every pending, past-balance-flagged
+  // application, using the same formula process-application used when it first
+  // wrote the (now possibly stale) flag_reason text: the larger of what's owed
+  // on the Payments tab (charges minus payments) and any old carried-over
+  // balance from clients.balance (negative there = owed).
+  useEffect(() => {
+    const flaggedApps = applications.filter(
+      (a) => a.status === 'pending' && (a.auto_flag || '').includes('past_balance')
+    );
+    if (!flaggedApps.length || !clients.length) {
+      setLiveBalances({});
+      return;
+    }
+
+    const matchedClientIds = new Set();
+    flaggedApps.forEach((app) => {
+      const match = findDuplicate(app);
+      if (match && !match.isApplication) matchedClientIds.add(match.id);
+    });
+
+    const clientIds = [...matchedClientIds];
+    if (!clientIds.length) {
+      setLiveBalances({});
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      const [{ data: charges }, { data: payments }] = await Promise.all([
+        supabase.from('charges').select('client_id, amount').in('client_id', clientIds),
+        supabase.from('payments').select('client_id, amount').in('client_id', clientIds),
+      ]);
+
+      const chargeTotals = {};
+      (charges || []).forEach((c) => {
+        chargeTotals[c.client_id] = (chargeTotals[c.client_id] || 0) + (parseFloat(c.amount) || 0);
+      });
+      const paymentTotals = {};
+      (payments || []).forEach((p) => {
+        paymentTotals[p.client_id] = (paymentTotals[p.client_id] || 0) + (parseFloat(p.amount) || 0);
+      });
+
+      const balances = {};
+      clientIds.forEach((id) => {
+        const client = clients.find((c) => c.id === id);
+        const paymentsTabOwed = Math.max(0, (chargeTotals[id] || 0) - (paymentTotals[id] || 0));
+        const oldBalanceOwed = Math.max(0, -(parseFloat(client?.balance) || 0));
+        balances[id] = Math.max(paymentsTabOwed, oldBalanceOwed);
+      });
+
+      if (!cancelled) setLiveBalances(balances);
+    })();
+
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [applications, clients]);
 
   const handleIgnore = () => {
     if (!duplicateModal) return;
@@ -805,23 +867,40 @@ function Admissions({ onOpenClient }) {
   const rangeStart = totalCount === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1;
   const rangeEnd = Math.min(currentPage * PAGE_SIZE, totalCount);
 
-  const flagInfo = (flag, flagReason) => {
+  const flagInfo = (flag, flagReason, liveBalance) => {
     if (flag === 'sex_offender') return { icon: '🚫', color: '#dc2626', label: 'Auto-denied: Registered sex offender' };
     if (flag === 'not_allowed_back') return { icon: '🚫', color: '#dc2626', label: 'Auto-denied: Client is flagged as not allowed back' };
     if (flag === 'disability_review') return { icon: '♿', color: '#c2410c', label: 'Needs review: Disability indicated' };
-    if (flag === 'past_balance') { const match = (flagReason || '').match(/\$([\d.]+)/); const amt = match ? ` of $${parseFloat(match[1]).toFixed(2)}` : ''; return { icon: '💰', color: '#c2410c', label: `Needs review: Returning client with outstanding balance${amt}` }; }
+    if (flag === 'past_balance') {
+      const staleMatch = (flagReason || '').match(/\$([\d.]+)/);
+      const staleAmt = staleMatch ? parseFloat(staleMatch[1]) : null;
+      // liveBalance is undefined when we couldn't re-match this application to
+      // a client yet (still loading, or no match found) — fall back to the
+      // stale snapshot text in that case rather than showing nothing.
+      if (liveBalance === undefined) {
+        const amt = staleAmt !== null ? ` of $${staleAmt.toFixed(2)}` : '';
+        return { icon: '💰', color: '#c2410c', label: `Needs review: Returning client with outstanding balance${amt}` };
+      }
+      if (liveBalance > 0) {
+        return { icon: '💰', color: '#c2410c', label: `Needs review: Returning client with outstanding balance of $${liveBalance.toFixed(2)}` };
+      }
+      const staleNote = staleAmt !== null ? ` (was $${staleAmt.toFixed(2)} when flagged)` : '';
+      return { icon: '✅', color: '#2563eb', label: `Returning client — balance now settled${staleNote}` };
+    }
     if (flag === 'returning_merge') return { icon: '🔄', color: '#2563eb', label: 'Returning client — merge with existing profile' };
     if (flag === 'needs_review_before_readmit') return { icon: '⚠️', color: '#c2410c', label: 'Needs review by upper management before re-admitting' };
     return { icon: '⚠', color: '#c2410c', label: flag };
   };
 
-  const getFlags = (auto_flag, flagReason) => {
-    if (!auto_flag) return [];
-    return auto_flag.split(',').map(f => flagInfo(f.trim(), flagReason));
+  const getFlags = (app, duplicate) => {
+    if (!app.auto_flag) return [];
+    const matchedClientId = duplicate && !duplicate.isApplication ? duplicate.id : null;
+    const liveBalance = matchedClientId != null ? liveBalances[matchedClientId] : undefined;
+    return app.auto_flag.split(',').map(f => flagInfo(f.trim(), app.flag_reason, liveBalance));
   };
 
   const renderCard = (app, duplicate, isReview) => {
-    const flags = getFlags(app.auto_flag, app.flag_reason);
+    const flags = getFlags(app, duplicate);
     return (
       <div key={app.id} style={{ ...s.card, ...(isReview ? { borderColor: '#fb923c44', borderWidth: '1px', borderStyle: 'solid' } : {}) }}>
         <div style={s.cardHeader}>
