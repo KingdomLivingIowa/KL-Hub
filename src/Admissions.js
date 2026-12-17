@@ -132,7 +132,11 @@ function Admissions({ onOpenClient }) {
     const { data: payments } = await supabase.from('payments').select('amount').eq('client_id', clientId);
     const totalCharged = (charges || []).reduce((sum, c) => sum + (parseFloat(c.amount) || 0), 0);
     const totalPaid = (payments || []).reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
-    return Math.max(0, totalCharged - totalPaid);
+    // NOT clamped to 0 — a negative result is a real credit, and clamping it
+    // away here was exactly why this used to show "$0.00" on a client who was
+    // actually $180 ahead on their Payments tab, instead of matching what
+    // their own profile shows.
+    return totalCharged - totalPaid;
   };
 
   useEffect(() => {
@@ -457,7 +461,9 @@ function Admissions({ onOpenClient }) {
             .or(`email.eq.${app.email},full_name.eq.${fullName}`)
             .maybeSingle();
           if (existingClient?.id) {
-            balance = await computeClientBalance(existingClient.id);
+            // Clamp for the email only — a credit should never be quoted to
+            // an applicant as a negative balance owed.
+            balance = Math.max(0, await computeClientBalance(existingClient.id));
           }
         }
 
@@ -659,7 +665,9 @@ function Admissions({ onOpenClient }) {
           const disabilityDressing = app.disability_dressing === 'Yes';
           let balance = 0;
           if (subType === 'accept_owes') {
-            balance = await computeClientBalance(existingClient.id);
+            // Clamp for the email only — a credit should never be quoted to
+            // an applicant as a negative balance owed.
+            balance = Math.max(0, await computeClientBalance(existingClient.id));
           }
           await fetch(`${SUPABASE_URL}/functions/v1/send-application-email`, {
             method: 'POST',
@@ -1510,7 +1518,11 @@ function Admissions({ onOpenClient }) {
                 <p style={{ color: '#18181b', fontWeight: '700', fontSize: '15px', margin: '0 0 6px' }}>{mergeReturningModal.existingClient?.full_name}</p>
                 <p style={{ color: '#6b7280', fontSize: '13px', margin: '0 0 2px' }}>{mergeReturningModal.existingClient?.email}</p>
                 <p style={{ color: '#6b7280', fontSize: '13px', margin: '0 0 2px' }}>Status: {mergeReturningModal.existingClient?.status}</p>
-                <p style={{ color: '#6b7280', fontSize: '13px', margin: 0 }}>Balance: <strong style={{ color: existingBalance > 0 ? '#c2410c' : '#6b7280' }}>${existingBalance.toFixed(2)}</strong></p>
+                <p style={{ color: '#6b7280', fontSize: '13px', margin: 0 }}>
+                  Balance: <strong style={{ color: existingBalance > 0 ? '#c2410c' : existingBalance < 0 ? '#16a34a' : '#6b7280' }}>
+                    {existingBalance > 0 ? `$${existingBalance.toFixed(2)} owed` : existingBalance < 0 ? `$${Math.abs(existingBalance).toFixed(2)} credit` : '$0.00'}
+                  </strong>
+                </p>
               </div>
               <div style={{ background: '#dbeafe', border: '1px solid #e7eff3', borderRadius: '10px', padding: '14px' }}>
                 <p style={{ color: '#2563eb', fontWeight: '600', fontSize: '14px', margin: '0 0 4px' }}>New Application</p>
@@ -2029,7 +2041,11 @@ function MergeWizard({ app, existingClient, existingBalance, onClose, onMerge })
           <div style={{ ...ws.cell, flexDirection: 'column', alignItems: 'flex-start' }}>
             <p style={{ color: '#16a34a', fontWeight: '600', fontSize: '14px', margin: 0 }}>{existingClient.full_name}</p>
             <p style={{ color: '#6b7280', fontSize: '12px', margin: '0 0 2px' }}>Status: {existingClient.status}</p>
-            <p style={{ color: '#6b7280', fontSize: '12px', margin: 0 }}>Balance: <strong style={{ color: (existingBalance || 0) > 0 ? '#c2410c' : '#6b7280' }}>${(existingBalance || 0).toFixed(2)}</strong></p>
+            <p style={{ color: '#6b7280', fontSize: '12px', margin: 0 }}>
+              Balance: <strong style={{ color: (existingBalance || 0) > 0 ? '#c2410c' : (existingBalance || 0) < 0 ? '#16a34a' : '#6b7280' }}>
+                {(existingBalance || 0) > 0 ? `$${existingBalance.toFixed(2)} owed` : (existingBalance || 0) < 0 ? `$${Math.abs(existingBalance).toFixed(2)} credit` : '$0.00'}
+              </strong>
+            </p>
           </div>
           <div style={{ ...ws.cell, justifyContent: 'center' }}>
             <span style={{ color: '#71717a', fontSize: '13px' }}>Merged result will update existing</span>
