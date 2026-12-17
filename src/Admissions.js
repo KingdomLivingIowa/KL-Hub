@@ -742,10 +742,14 @@ function Admissions({ onOpenClient }) {
   };
 
   // Recompute live "past balance" amounts for every pending, past-balance-flagged
-  // application, using the same formula process-application used when it first
-  // wrote the (now possibly stale) flag_reason text: the larger of what's owed
-  // on the Payments tab (charges minus payments) and any old carried-over
-  // balance from clients.balance (negative there = owed).
+  // application — charges minus payments only, same as computeClientBalance
+  // above and the client's own Payments tab. Deliberately does NOT fall back
+  // to the legacy clients.balance column the way process-application's
+  // original flag text did: that column can hold stale Sobriety Hub/Airtable
+  // data (confirmed case: a client's clients.balance still said -$555 owed
+  // from the old system, long after their real charges/payments ledger had
+  // moved to a $180 credit). Falling back to it here would just reproduce
+  // the exact staleness this live badge exists to fix.
   useEffect(() => {
     const flaggedApps = applications.filter(
       (a) => a.status === 'pending' && (a.auto_flag || '').includes('past_balance')
@@ -785,10 +789,7 @@ function Admissions({ onOpenClient }) {
 
       const balances = {};
       clientIds.forEach((id) => {
-        const client = clients.find((c) => c.id === id);
-        const paymentsTabOwed = Math.max(0, (chargeTotals[id] || 0) - (paymentTotals[id] || 0));
-        const oldBalanceOwed = Math.max(0, -(parseFloat(client?.balance) || 0));
-        balances[id] = Math.max(paymentsTabOwed, oldBalanceOwed);
+        balances[id] = Math.max(0, (chargeTotals[id] || 0) - (paymentTotals[id] || 0));
       });
 
       if (!cancelled) setLiveBalances(balances);
