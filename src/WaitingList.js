@@ -3,7 +3,7 @@ import { supabase } from './supabaseClient';
 import { useUser } from './UserContext';
 
 function WaitingList({ onOpenClient, setActivePage }) {
-  const { hasFullAccess } = useUser();
+  const { hasFullAccess, user, fullName } = useUser();
   const [waitingClients, setWaitingClients] = useState([]);
   const [loading, setLoading] = useState(true);
   const [activeList, setActiveList] = useState('DOC Men');
@@ -13,6 +13,10 @@ function WaitingList({ onOpenClient, setActivePage }) {
   const [editingNoteId, setEditingNoteId] = useState(null);
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
+  // Remove → asks why, archives the client and logs it on their timeline
+  const [removeModal, setRemoveModal] = useState(null); // the waiting_list row being removed
+  const [removeReason, setRemoveReason] = useState('');
+  const [removing, setRemoving] = useState(false);
   const firstMatchRef = useRef(null);
 
   const LIST_TYPES = ['DOC Men', 'Community Men', 'Treatment Men', 'DOC Women', 'Community Women', 'Treatment Women'];
@@ -104,8 +108,44 @@ function WaitingList({ onOpenClient, setActivePage }) {
     fetchWaitingList();
   };
 
-  const removeFromList = async (id) => {
-    await supabase.from('waiting_list').update({ status: 'removed' }).eq('id', id);
+  const openRemove = (row) => { setRemoveModal(row); setRemoveReason(''); };
+
+  // Taking someone off the list ALWAYS: (1) asks why, (2) marks the list spot removed,
+  // (3) sets the client to Archived, (4) writes the reason on the client's timeline.
+  // That keeps the Clients page and the Waiting Lists page in agreement.
+  const confirmRemove = async () => {
+    const row = removeModal;
+    const reason = removeReason.trim();
+    if (!row) return;
+    if (!reason) return alert('Please enter why they are being removed from the waiting list.');
+    setRemoving(true);
+    const today = new Date().toLocaleDateString('en-US');
+    const who = fullName || user?.email || 'Staff';
+
+    const { error: wlError } = await supabase.from('waiting_list')
+      .update({ status: 'removed', notes: [row.notes, `Removed ${today} by ${who}: ${reason}`].filter(Boolean).join(' | ') })
+      .eq('id', row.id);
+    if (wlError) { alert('Error removing from the waiting list: ' + wlError.message); setRemoving(false); return; }
+
+    if (row.client_id) {
+      const { error: cError } = await supabase.from('clients')
+        .update({ status: 'Archived', expected_move_in_date: null })
+        .eq('id', row.client_id);
+      if (cError) { alert('Removed from the list, but the client could not be archived: ' + cError.message); }
+
+      const { error: tError } = await supabase.from('client_timeline').insert([{
+        client_id: row.client_id,
+        entry_type: 'General Note',
+        author: who,
+        notes: `Removed from the ${row.list_type} waiting list and archived. Reason: ${reason}`,
+        source: 'staff',
+      }]);
+      if (tError) { alert('Archived, but the timeline note could not be saved: ' + tError.message); }
+    }
+
+    setRemoving(false);
+    setRemoveModal(null);
+    setRemoveReason('');
     fetchWaitingList();
   };
 
@@ -305,11 +345,35 @@ function WaitingList({ onOpenClient, setActivePage }) {
 
                 {/* Remove */}
                 {hasFullAccess && (
-                  <button onClick={() => removeFromList(client.id)} style={styles.removeBtn}>Remove</button>
+                  <button onClick={() => openRemove(client)} style={styles.removeBtn}>Remove</button>
                 )}
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Remove — asks why, then archives + logs to the timeline */}
+      {removeModal && (
+        <div style={styles.overlay} onClick={() => !removing && setRemoveModal(null)}>
+          <div style={styles.modal} onClick={e => e.stopPropagation()}>
+            <h3 style={{ margin: '0 0 6px', fontSize: 18, color: '#18181b' }}>Remove from waiting list</h3>
+            <p style={{ margin: '0 0 14px', fontSize: 14, color: '#52525b' }}>
+              <strong style={{ color: '#18181b' }}>{removeModal.full_name}</strong> will be taken off the <strong style={{ color: '#18181b' }}>{removeModal.list_type}</strong> list
+              {removeModal.client_id ? <> and their status will change to <strong style={{ color: '#b22222' }}>Archived</strong>. The reason is saved on their timeline.</> : '.'}
+            </p>
+            <label style={styles.formLabel}>Why are they being removed? *</label>
+            <textarea value={removeReason} onChange={e => setRemoveReason(e.target.value)} autoFocus rows={3}
+              placeholder="e.g. Found other housing, no response after 3 calls, went back to treatment..."
+              style={{ ...styles.input, resize: 'vertical', fontFamily: 'inherit' }} />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16 }}>
+              <button onClick={() => setRemoveModal(null)} disabled={removing} style={styles.clearBtn}>Cancel</button>
+              <button onClick={confirmRemove} disabled={removing || !removeReason.trim()}
+                style={{ ...styles.removeBtn, padding: '8px 16px', fontSize: 14, fontWeight: 600, opacity: removing || !removeReason.trim() ? 0.5 : 1 }}>
+                {removing ? 'Removing...' : (removeModal.client_id ? 'Remove & Archive' : 'Remove')}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
@@ -334,6 +398,8 @@ const styles = {
   empty: { color: '#71717a', fontSize: '14px', padding: '32px 0', textAlign: 'center' },
   waitStat: { fontSize: '13px', color: '#52525b' },
   clearBtn: { backgroundColor: 'transparent', border: '1px solid #b8b8bf', color: '#52525b', padding: '6px 12px', borderRadius: '6px', fontSize: '13px', cursor: 'pointer' },
+  overlay: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 16 },
+  modal: { background: '#ffffff', borderRadius: 12, padding: 24, width: '100%', maxWidth: 480, boxShadow: '0 10px 30px rgba(0,0,0,0.25)' },
   matchBadge: { marginLeft: 6, background: '#fde047', color: '#18181b', borderRadius: 10, padding: '0 7px', fontSize: 12, fontWeight: 700 },
 };
 
