@@ -213,6 +213,10 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
   const [showAdd, setShowAdd] = useState(false);
   const [selected, setSelected] = useState(null);
   const [residents, setResidents] = useState([]);
+  // clientId -> list_type, for residents who are also on a bed waiting list
+  // while still living here (Live-Outs or Level 4) — shows the "waiting for
+  // a bed" badge next to their name.
+  const [residentWaitlist, setResidentWaitlist] = useState({});
   const [activeTab, setActiveTab] = useState('residents');
   const [rooms, setRooms] = useState([]);
   const [timeline, setTimeline] = useState([]);
@@ -411,6 +415,18 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
     const checks = {};
     (residentsWithBalance).forEach(r => { checks[r.id] = { name: r.full_name, value: '' }; });
     setResidentChecks(checks);
+
+    // Who here is ALSO on a bed waiting list (e.g. doing Live-Outs or at
+    // Level 4 while they wait for a regular bed to open up)?
+    if (clientIds.length > 0) {
+      const { data: wl } = await supabase.from('waiting_list')
+        .select('client_id, list_type').eq('status', 'waiting').in('client_id', clientIds);
+      const wlMap = {};
+      (wl || []).forEach(w => { wlMap[w.client_id] = w.list_type; });
+      setResidentWaitlist(wlMap);
+    } else {
+      setResidentWaitlist({});
+    }
   }, []);
 
   const fetchRooms = useCallback(async (houseId) => {
@@ -1240,6 +1256,12 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
                               <p style={s.resMeta}>{r.status === 'Active' && r.level ? `Level ${r.level}` : '—'}{bedLabel(r) ? ` · ${bedLabel(r)}` : (r.room_type ? ` · ${r.room_type}` : '')}</p>
                             </div>
                             <span style={{ ...s.typeBadge, background: statusColor(r.status).bg, color: statusColor(r.status).color }}>{r.status}</span>
+                            {r.status === 'Active' && residentWaitlist[r.id] && ((selected.program || '').toLowerCase() === 'live-outs' || r.level === 4) && (
+                              <span style={{ ...s.typeBadge, background: '#fef3c7', color: '#92400e' }}
+                                title={`On the ${residentWaitlist[r.id]} waiting list for a bed`}>
+                                ⏳ Waiting for a bed
+                              </span>
+                            )}
                           </div>
                           {r.status === 'Pending' && (
                             <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid #c9c9cf' }} onClick={e => e.stopPropagation()}>

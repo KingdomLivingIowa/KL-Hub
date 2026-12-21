@@ -19,6 +19,20 @@ function WaitingList({ onOpenClient, setActivePage }) {
   const [removing, setRemoving] = useState(false);
   const firstMatchRef = useRef(null);
 
+  // "Add to List" can either add a brand-new name, or search for and attach
+  // an existing client (e.g. someone currently living in a Live-Outs or
+  // Level 4 house who wants a regular bed) WITHOUT touching their status or
+  // house — they stay shown as a current resident there.
+  const [clientSearch, setClientSearch] = useState('');
+  const [clientResults, setClientResults] = useState([]);
+  const [searchingClient, setSearchingClient] = useState(false);
+  const [pickedClient, setPickedClient] = useState(null);
+
+  // client_id -> short tag text, for anyone on a waiting list who is ALSO
+  // currently living in a Live-Outs house or at Level 4 — computed live from
+  // their client + house record, never stored, so it can't go stale.
+  const [liveOutTags, setLiveOutTags] = useState({});
+
   const LIST_TYPES = ['DOC Men', 'Community Men', 'Treatment Men', 'DOC Women', 'Community Women', 'Treatment Women'];
   const MEN_LISTS = ['DOC Men', 'Community Men', 'Treatment Men'];
   const WOMEN_LISTS = ['DOC Women', 'Community Women', 'Treatment Women'];
@@ -34,9 +48,60 @@ function WaitingList({ onOpenClient, setActivePage }) {
       .order('created_at', { ascending: true });
     setWaitingClients(data || []);
     setLoading(false);
+
+    // For everyone linked to an existing client record, check live whether
+    // they're currently living in a Live-Outs house or at Level 4 — if so,
+    // they're doing that while they wait for a regular bed.
+    const clientIds = [...new Set((data || []).map(c => c.client_id).filter(Boolean))];
+    if (!clientIds.length) { setLiveOutTags({}); return; }
+    const { data: clientRows } = await supabase.from('clients')
+      .select('id, status, level, house_id, houses(name, program)')
+      .in('id', clientIds);
+    const tags = {};
+    (clientRows || []).forEach(c => {
+      if (c.status !== 'Active' || !c.house_id) return;
+      const isLiveOutHouse = (c.houses?.program || '').toLowerCase() === 'live-outs';
+      const isLevel4 = c.level === 4;
+      if (!isLiveOutHouse && !isLevel4) return;
+      const houseName = c.houses?.name || 'their house';
+      tags[c.id] = isLiveOutHouse
+        ? `🏠 Doing Live-Outs at ${houseName} while waiting for a bed`
+        : `🏠 Level 4 at ${houseName} — waiting for a bed`;
+    });
+    setLiveOutTags(tags);
   }, []);
 
   useEffect(() => { fetchWaitingList(); }, [fetchWaitingList]);
+
+  // Search existing clients for the "Add to List" form (debounced).
+  useEffect(() => {
+    if (!showAdd || pickedClient) { setClientResults([]); return; }
+    const term = clientSearch.trim();
+    if (term.length < 2) { setClientResults([]); return; }
+    let cancelled = false;
+    setSearchingClient(true);
+    const t = setTimeout(async () => {
+      const { data } = await supabase.from('clients')
+        .select('id, full_name, email, phone, status, level, house_id, houses(name, program)')
+        .ilike('full_name', `%${term}%`)
+        .order('full_name')
+        .limit(8);
+      if (!cancelled) { setClientResults(data || []); setSearchingClient(false); }
+    }, 300);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [clientSearch, showAdd, pickedClient]);
+
+  const pickClient = (c) => {
+    setPickedClient(c);
+    setAddForm(p => ({ ...p, full_name: c.full_name, email: c.email || '', phone: c.phone || '' }));
+    setClientSearch('');
+    setClientResults([]);
+  };
+
+  const clearPickedClient = () => {
+    setPickedClient(null);
+    setAddForm(p => ({ ...p, full_name: '', email: '', phone: '' }));
+  };
 
 
   const clients = waitingClients.filter(c => c.list_type === activeList);
@@ -101,10 +166,16 @@ function WaitingList({ onOpenClient, setActivePage }) {
       ready_date: addForm.ready_date || null,
       list_type: activeList,
       status: 'waiting',
+      // Linking an existing client here does NOT touch their status or
+      // house — someone currently living in Live-Outs or at Level 4 stays
+      // shown as a resident there while also appearing on this list.
+      client_id: pickedClient?.id || null,
     }]);
     setAddForm({ full_name: '', email: '', phone: '', notes: '', ready_date: '', application_id: null });
     setShowAdd(false);
     setSaving(false);
+    clearPickedClient();
+    setClientSearch('');
     fetchWaitingList();
   };
 
@@ -231,7 +302,10 @@ function WaitingList({ onOpenClient, setActivePage }) {
           </div>
         </div>
         {hasFullAccess && (
-          <button style={styles.addBtn} onClick={() => setShowAdd(!showAdd)}>
+          <button style={styles.addBtn} onClick={() => {
+            if (showAdd) { clearPickedClient(); setClientSearch(''); }
+            setShowAdd(!showAdd);
+          }}>
             {showAdd ? 'Cancel' : '+ Add to List'}
           </button>
         )}
@@ -240,11 +314,48 @@ function WaitingList({ onOpenClient, setActivePage }) {
       {/* Add form */}
       {showAdd && hasFullAccess && (
         <div style={styles.addForm}>
+          <div style={{ marginBottom: 14 }}>
+            <label style={styles.formLabel}>Search Existing Clients (optional)</label>
+            {pickedClient ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#dcfce7', border: '1px solid #16a34a', borderRadius: 8, padding: '8px 12px' }}>
+                <span style={{ fontSize: 14, color: '#18181b', fontWeight: 600 }}>{pickedClient.full_name}</span>
+                <span style={{ fontSize: 12, color: '#52525b' }}>({pickedClient.status})</span>
+                {((pickedClient.houses?.program || '').toLowerCase() === 'live-outs' || pickedClient.level === 4) && (
+                  <span style={{ fontSize: 12, color: '#0f766e' }}>
+                    — currently {pickedClient.level === 4 ? 'Level 4' : 'Live-Outs'} at {pickedClient.houses?.name || 'their house'}
+                  </span>
+                )}
+                <button onClick={clearPickedClient} style={{ ...styles.clearBtn, marginLeft: 'auto' }}>Change</button>
+              </div>
+            ) : (
+              <>
+                <input value={clientSearch} onChange={e => setClientSearch(e.target.value)}
+                  style={styles.input} placeholder="Type a client's name to link an existing client (e.g. someone doing Live-Outs who now wants a regular bed)..." />
+                {searchingClient && <p style={{ fontSize: 12, color: '#71717a', margin: '6px 0 0' }}>Searching...</p>}
+                {clientResults.length > 0 && (
+                  <div style={{ marginTop: 8, border: '1px solid #c9c9cf', borderRadius: 8, overflow: 'hidden' }}>
+                    {clientResults.map(c => (
+                      <div key={c.id} onClick={() => pickClient(c)}
+                        style={{ padding: '8px 12px', cursor: 'pointer', borderBottom: '1px solid #e4e4e8', background: '#ffffff' }}>
+                        <span style={{ fontSize: 14, color: '#18181b' }}>{c.full_name}</span>
+                        <span style={{ fontSize: 12, color: '#71717a', marginLeft: 8 }}>{c.status}</span>
+                        {((c.houses?.program || '').toLowerCase() === 'live-outs' || c.level === 4) && (
+                          <span style={{ fontSize: 12, color: '#0f766e', marginLeft: 8 }}>
+                            {c.level === 4 ? 'Level 4' : 'Live-Outs'} at {c.houses?.name || 'their house'}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 12 }}>
             <div>
               <label style={styles.formLabel}>Full Name *</label>
               <input value={addForm.full_name} onChange={e => setAddForm(p => ({ ...p, full_name: e.target.value }))}
-                style={styles.input} placeholder="Full name" />
+                style={styles.input} placeholder="Full name" disabled={!!pickedClient} />
             </div>
             <div>
               <label style={styles.formLabel}>Ready Date</label>
@@ -308,6 +419,11 @@ function WaitingList({ onOpenClient, setActivePage }) {
                   </div>
                   {client.email && <div style={{ fontSize: 12, color: '#71717a' }}>{highlight(client.email)}</div>}
                   {term && client.phone && (client.phone || '').toLowerCase().includes(term) && <div style={{ fontSize: 12, color: '#71717a' }}>{highlight(client.phone)}</div>}
+                  {client.client_id && liveOutTags[client.client_id] && (
+                    <div style={{ fontSize: 12, color: '#0f766e', fontWeight: 600, marginTop: 2 }}>
+                      {liveOutTags[client.client_id]}
+                    </div>
+                  )}
                 </div>
 
                 {/* Ready Date - inline editable */}
