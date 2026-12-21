@@ -1256,7 +1256,7 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
                               <p style={s.resMeta}>{r.status === 'Active' && r.level ? `Level ${r.level}` : '—'}{bedLabel(r) ? ` · ${bedLabel(r)}` : (r.room_type ? ` · ${r.room_type}` : '')}</p>
                             </div>
                             <span style={{ ...s.typeBadge, background: statusColor(r.status).bg, color: statusColor(r.status).color }}>{r.status}</span>
-                            {r.status === 'Active' && residentWaitlist[r.id] && ((selected.program || '').toLowerCase() === 'live-outs' || r.level === 4) && (
+                            {(r.status === 'Active' || r.status === 'Pending') && residentWaitlist[r.id] && ((selected.program || '').toLowerCase() === 'live-outs' || r.level === 4) && (
                               <span style={{ ...s.typeBadge, background: '#fef3c7', color: '#92400e' }}
                                 title={`On the ${residentWaitlist[r.id]} waiting list for a bed`}>
                                 ⏳ Waiting for a bed

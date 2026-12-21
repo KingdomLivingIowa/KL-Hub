@@ -59,7 +59,10 @@ function WaitingList({ onOpenClient, setActivePage }) {
       .in('id', clientIds);
     const tags = {};
     (clientRows || []).forEach(c => {
-      if (c.status !== 'Active' || !c.house_id) return;
+      // Pending counts too — that's assigned to a house (often Live-Outs)
+      // but not yet confirmed moved in, which is exactly when staff want
+      // this tag the most.
+      if ((c.status !== 'Active' && c.status !== 'Pending') || !c.house_id) return;
       const isLiveOutHouse = (c.houses?.program || '').toLowerCase() === 'live-outs';
       const isLevel4 = c.level === 4;
       if (!isLiveOutHouse && !isLevel4) return;
