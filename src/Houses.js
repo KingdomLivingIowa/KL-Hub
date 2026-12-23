@@ -869,6 +869,211 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
 
   const canSeeHouseChat = selected && (hasFullAccess || (isHouseManagerRole && assignedHouseIds.includes(selected.id)));
 
+  // --- All Residents grouping (mirrors the old Waitlist spreadsheet: houses bucketed by
+  // Women's/Men's/Kinship, with Live-Outs tracked as a flat roster of people rather than
+  // its own house block, since those residents are "pulled from whichever house they're
+  // actually in" rather than living at one dedicated address on this list). ---
+  const kinshipHousesList = houses.filter(h => (h.program || '').toLowerCase() === 'kinship');
+  const liveOutsHouseIds = new Set(houses.filter(h => (h.program || '').toLowerCase() === 'live-outs').map(h => h.id));
+  const regularHousesList = houses.filter(h => {
+    const p = (h.program || '').toLowerCase();
+    return p !== 'kinship' && p !== 'live-outs';
+  });
+  const womenHousesList = regularHousesList.filter(h => h.type === 'Women');
+  const menHousesList = regularHousesList.filter(h => h.type === 'Men');
+  const otherHousesList = regularHousesList.filter(h => h.type !== 'Women' && h.type !== 'Men');
+  // Level 4 counts here too, wherever that resident actually lives — that's exactly when
+  // staff want this list the most (see the waiting-for-a-bed tag elsewhere on this page).
+  const liveOutsRoster = allResidents.filter(r => r.level === 4 || liveOutsHouseIds.has(r.house_id));
+
+  const renderHouseBlock = (house) => {
+    const houseResidents = allResidents.filter(r => r.house_id === house.id);
+    if (houseResidents.length === 0) return null;
+    return (
+      <div key={house.id} style={s.houseGroup}>
+        <div style={s.houseGroupHeader}>
+          <span style={s.houseGroupName}>{highlight(house.name)}</span>
+          <span style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+            <span style={{ ...s.typeBadge, background: houseTypeBadgeColor(house.type).bg, color: houseTypeBadgeColor(house.type).color }}>{house.type}</span>
+            {(house.program || '').toLowerCase() === 'kinship' && <span style={{ ...s.typeBadge, background: '#ede9fe', color: '#7c3aed' }}>Kinship</span>}
+            {(house.program || '').toLowerCase() === 'live-outs' && <span style={{ ...s.typeBadge, background: '#ccfbf1', color: '#0f766e' }}>Live-Outs</span>}
+          </span>
+          {(() => {
+            const open = Math.max((house.total_beds || 0) - (house.occupied_beds || 0) - (house.pending_count || 0), 0);
+            return (
+              <span style={{ ...s.typeBadge, background: open > 0 ? '#dcfce7' : '#f4f4f5', color: open > 0 ? '#16a34a' : '#71717a' }}>
+                {open} bed{open !== 1 ? 's' : ''} available
+              </span>
+            );
+          })()}
+          <span style={s.houseGroupCount}>{houseResidents.length} resident{houseResidents.length !== 1 ? 's' : ''}</span>
+        </div>
+        <div style={s.residentTable}>
+          <div style={s.residentTableHeader}>
+            <span style={{ flex: 2 }}>Name</span>
+            <span style={{ flex: 1 }}>Status</span>
+            <span style={{ flex: 1 }}>Start Date</span>
+            <span style={{ flex: 1 }}>Balance</span>
+            <span style={{ flex: 2 }}>Notes</span>
+          </div>
+          {houseResidents.map(r => (
+            <div key={r.id} ref={r.id === firstMatchKey ? firstMatchRef : null}
+              style={{ ...s.residentTableRow, ...(residentMatches(r) ? { background: '#fef9c3', borderLeft: '4px solid #eab308' } : {}) }}>
+              <div style={{ flex: 2, display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div style={s.resAvatar}>
+                  {r.photo_url
+                    ? <img src={r.photo_url} alt="" style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }} />
+                    : initials(r.full_name)}
+                </div>
+                <div>
+                  <span role="button" tabIndex={0} title="Open profile"
+                    onClick={() => openClientProfile(r)}
+                    onKeyDown={e => { if (e.key === 'Enter') openClientProfile(r); }}
+                    onMouseEnter={e => { e.currentTarget.style.textDecoration = 'underline'; e.currentTarget.style.color = '#b22222'; }}
+                    onMouseLeave={e => { e.currentTarget.style.textDecoration = 'none'; e.currentTarget.style.color = '#18181b'; }}
+                    style={{ color: '#18181b', fontSize: '14px', fontWeight: '500', margin: 0, cursor: 'pointer', display: 'inline-block' }}>
+                    {highlight(r.full_name)}
+                  </span>
+                  <p style={{ color: '#4b5563', fontSize: '14px', margin: '2px 0 0 0' }}>{r.status === 'Active' && r.level ? `Level ${r.level}` : '—'}</p>
+                </div>
+              </div>
+              <span style={{ flex: 1 }}>
+                <span style={{ ...s.typeBadge, background: statusColor(r.status).bg, color: statusColor(r.status).color }}>{r.status}</span>
+              </span>
+              {r.status === 'Pending' ? (
+                // Pending residents haven't moved in yet — show their expected move-in date
+                <span style={{ flex: 1, fontSize: '14px', color: (r.expected_move_in_date || r.start_date) ? '#b45309' : '#71717a' }}
+                  title="Expected move-in">
+                  {(r.expected_move_in_date || r.start_date)
+                    ? `Exp. ${r.expected_move_in_date || r.start_date}`
+                    : <span style={{ fontStyle: 'italic' }}>No date set</span>}
+                </span>
+              ) : (
+                <span style={{ flex: 1, color: '#52525b', fontSize: '14px' }}>{r.start_date || '—'}</span>
+              )}
+              <span style={{ flex: 1, color: parseFloat(r.balance) > 0 ? '#dc2626' : '#16a34a', fontSize: '14px', fontWeight: '500' }}>{formatBalance(r.balance)}</span>
+              <div style={{ flex: 2 }} onClick={e => e.stopPropagation()}>
+                {editingNotes.hasOwnProperty(r.id) ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                    <textarea autoFocus value={editingNotes[r.id]}
+                      onChange={e => setEditingNotes(prev => ({ ...prev, [r.id]: e.target.value }))}
+                      onBlur={() => saveNotes(r.id)}
+                      onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveNotes(r.id); } }}
+                      rows={2} placeholder="Add a note..."
+                      style={{ width: '100%', backgroundColor: '#ffffff', border: '1px solid #71717a', borderRadius: '6px', padding: '6px 8px', color: '#18181b', fontSize: '14px', resize: 'none', boxSizing: 'border-box', outline: 'none' }} />
+                    <span style={{ color: '#52525b', fontSize: '13px' }}>Enter to save · Shift+Enter for new line</span>
+                  </div>
+                ) : (
+                  <div onClick={e => { e.stopPropagation(); startEditingNotes(r.id, r.staff_notes); }}
+                    style={{ color: r.staff_notes ? '#52525b' : '#4b5563', fontSize: '14px', lineHeight: '1.4', cursor: 'text', minHeight: '20px', padding: '4px 6px', borderRadius: '6px', border: '1px solid transparent', transition: 'border-color 0.15s' }}
+                    onMouseEnter={e => e.currentTarget.style.borderColor = '#4b5563'}
+                    onMouseLeave={e => e.currentTarget.style.borderColor = 'transparent'}>
+                    {r.staff_notes || <span style={{ fontStyle: 'italic' }}>Click to add notes...</span>}
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  const renderHouseSection = (title, list, theme) => {
+    const blocks = list.map(renderHouseBlock).filter(Boolean);
+    if (blocks.length === 0) return null;
+    return (
+      <div key={title} style={{ marginBottom: '8px' }}>
+        <div style={{ padding: '10px 16px', margin: '24px 0 10px', fontWeight: '700', fontSize: '16px', color: theme.color, background: theme.bg, border: `1px solid ${theme.border}`, borderRadius: '10px' }}>
+          {title}
+        </div>
+        {blocks}
+      </div>
+    );
+  };
+
+  const renderLiveOutsRoster = (list) => {
+    if (list.length === 0) return null;
+    return (
+      <div style={{ marginBottom: '8px' }}>
+        <div style={{ padding: '10px 16px', margin: '24px 0 10px', fontWeight: '700', fontSize: '16px', color: '#0f766e', background: '#ccfbf1', border: '1px solid #5eead4', borderRadius: '10px' }}>
+          🚶 Level 4 &amp; Live-Outs — {list.length} resident{list.length !== 1 ? 's' : ''} doing live-outs or waiting for a bed
+        </div>
+        <div style={s.residentTable}>
+          <div style={s.residentTableHeader}>
+            <span style={{ flex: 2 }}>Name</span>
+            <span style={{ flex: 2 }}>House</span>
+            <span style={{ flex: 1 }}>Status</span>
+            <span style={{ flex: 1 }}>Start Date</span>
+            <span style={{ flex: 1 }}>Balance</span>
+            <span style={{ flex: 2 }}>Notes</span>
+          </div>
+          {list.map(r => {
+            const house = houses.find(h => h.id === r.house_id);
+            return (
+              <div key={r.id} ref={r.id === firstMatchKey ? firstMatchRef : null}
+                style={{ ...s.residentTableRow, ...(residentMatches(r) ? { background: '#fef9c3', borderLeft: '4px solid #eab308' } : {}) }}>
+                <div style={{ flex: 2, display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <div style={s.resAvatar}>
+                    {r.photo_url
+                      ? <img src={r.photo_url} alt="" style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }} />
+                      : initials(r.full_name)}
+                  </div>
+                  <div>
+                    <span role="button" tabIndex={0} title="Open profile"
+                      onClick={() => openClientProfile(r)}
+                      onKeyDown={e => { if (e.key === 'Enter') openClientProfile(r); }}
+                      onMouseEnter={e => { e.currentTarget.style.textDecoration = 'underline'; e.currentTarget.style.color = '#b22222'; }}
+                      onMouseLeave={e => { e.currentTarget.style.textDecoration = 'none'; e.currentTarget.style.color = '#18181b'; }}
+                      style={{ color: '#18181b', fontSize: '14px', fontWeight: '500', margin: 0, cursor: 'pointer', display: 'inline-block' }}>
+                      {highlight(r.full_name)}
+                    </span>
+                    <p style={{ color: '#4b5563', fontSize: '14px', margin: '2px 0 0 0' }}>{r.status === 'Active' && r.level ? `Level ${r.level}` : '—'}</p>
+                  </div>
+                </div>
+                <span style={{ flex: 2, fontSize: '14px', color: '#52525b' }}>{house ? highlight(house.name) : '—'}</span>
+                <span style={{ flex: 1 }}>
+                  <span style={{ ...s.typeBadge, background: statusColor(r.status).bg, color: statusColor(r.status).color }}>{r.status}</span>
+                </span>
+                {r.status === 'Pending' ? (
+                  <span style={{ flex: 1, fontSize: '14px', color: (r.expected_move_in_date || r.start_date) ? '#b45309' : '#71717a' }}
+                    title="Expected move-in">
+                    {(r.expected_move_in_date || r.start_date)
+                      ? `Exp. ${r.expected_move_in_date || r.start_date}`
+                      : <span style={{ fontStyle: 'italic' }}>No date set</span>}
+                  </span>
+                ) : (
+                  <span style={{ flex: 1, color: '#52525b', fontSize: '14px' }}>{r.start_date || '—'}</span>
+                )}
+                <span style={{ flex: 1, color: parseFloat(r.balance) > 0 ? '#dc2626' : '#16a34a', fontSize: '14px', fontWeight: '500' }}>{formatBalance(r.balance)}</span>
+                <div style={{ flex: 2 }} onClick={e => e.stopPropagation()}>
+                  {editingNotes.hasOwnProperty(r.id) ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                      <textarea autoFocus value={editingNotes[r.id]}
+                        onChange={e => setEditingNotes(prev => ({ ...prev, [r.id]: e.target.value }))}
+                        onBlur={() => saveNotes(r.id)}
+                        onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveNotes(r.id); } }}
+                        rows={2} placeholder="Add a note..."
+                        style={{ width: '100%', backgroundColor: '#ffffff', border: '1px solid #71717a', borderRadius: '6px', padding: '6px 8px', color: '#18181b', fontSize: '14px', resize: 'none', boxSizing: 'border-box', outline: 'none' }} />
+                      <span style={{ color: '#52525b', fontSize: '13px' }}>Enter to save · Shift+Enter for new line</span>
+                    </div>
+                  ) : (
+                    <div onClick={e => { e.stopPropagation(); startEditingNotes(r.id, r.staff_notes); }}
+                      style={{ color: r.staff_notes ? '#52525b' : '#4b5563', fontSize: '14px', lineHeight: '1.4', cursor: 'text', minHeight: '20px', padding: '4px 6px', borderRadius: '6px', border: '1px solid transparent', transition: 'border-color 0.15s' }}
+                      onMouseEnter={e => e.currentTarget.style.borderColor = '#4b5563'}
+                      onMouseLeave={e => e.currentTarget.style.borderColor = 'transparent'}>
+                      {r.staff_notes || <span style={{ fontStyle: 'italic' }}>Click to add notes...</span>}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div style={s.page}>
       <div style={s.header}>
@@ -1009,98 +1214,11 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
 
           {mainView === 'residents' && (
             <div>
-              {houses.map(house => {
-                const houseResidents = allResidents.filter(r => r.house_id === house.id);
-                if (houseResidents.length === 0) return null;
-                return (
-                  <div key={house.id} style={s.houseGroup}>
-                    <div style={s.houseGroupHeader}>
-                      <span style={s.houseGroupName}>{highlight(house.name)}</span>
-                      <span style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-                        <span style={{ ...s.typeBadge, background: houseTypeBadgeColor(house.type).bg, color: houseTypeBadgeColor(house.type).color }}>{house.type}</span>
-                        {(house.program || '').toLowerCase() === 'kinship' && <span style={{ ...s.typeBadge, background: '#ede9fe', color: '#7c3aed' }}>Kinship</span>}
-                        {(house.program || '').toLowerCase() === 'live-outs' && <span style={{ ...s.typeBadge, background: '#ccfbf1', color: '#0f766e' }}>Live-Outs</span>}
-                      </span>
-                      {(() => {
-                        const open = Math.max((house.total_beds || 0) - (house.occupied_beds || 0) - (house.pending_count || 0), 0);
-                        return (
-                          <span style={{ ...s.typeBadge, background: open > 0 ? '#dcfce7' : '#f4f4f5', color: open > 0 ? '#16a34a' : '#71717a' }}>
-                            {open} bed{open !== 1 ? 's' : ''} available
-                          </span>
-                        );
-                      })()}
-                      <span style={s.houseGroupCount}>{houseResidents.length} resident{houseResidents.length !== 1 ? 's' : ''}</span>
-                    </div>
-                    <div style={s.residentTable}>
-                      <div style={s.residentTableHeader}>
-                        <span style={{ flex: 2 }}>Name</span>
-                        <span style={{ flex: 1 }}>Status</span>
-                        <span style={{ flex: 1 }}>Start Date</span>
-                        <span style={{ flex: 1 }}>Balance</span>
-                        <span style={{ flex: 2 }}>Notes</span>
-                      </div>
-                      {houseResidents.map(r => (
-                        <div key={r.id} ref={r.id === firstMatchKey ? firstMatchRef : null}
-                          style={{ ...s.residentTableRow, ...(residentMatches(r) ? { background: '#fef9c3', borderLeft: '4px solid #eab308' } : {}) }}>
-                          <div style={{ flex: 2, display: 'flex', alignItems: 'center', gap: '10px' }}>
-                            <div style={s.resAvatar}>
-                              {r.photo_url
-                                ? <img src={r.photo_url} alt="" style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }} />
-                                : initials(r.full_name)}
-                            </div>
-                            <div>
-                              <span role="button" tabIndex={0} title="Open profile"
-                                onClick={() => openClientProfile(r)}
-                                onKeyDown={e => { if (e.key === 'Enter') openClientProfile(r); }}
-                                onMouseEnter={e => { e.currentTarget.style.textDecoration = 'underline'; e.currentTarget.style.color = '#b22222'; }}
-                                onMouseLeave={e => { e.currentTarget.style.textDecoration = 'none'; e.currentTarget.style.color = '#18181b'; }}
-                                style={{ color: '#18181b', fontSize: '14px', fontWeight: '500', margin: 0, cursor: 'pointer', display: 'inline-block' }}>
-                                {highlight(r.full_name)}
-                              </span>
-                              <p style={{ color: '#4b5563', fontSize: '14px', margin: '2px 0 0 0' }}>{r.status === 'Active' && r.level ? `Level ${r.level}` : '—'}</p>
-                            </div>
-                          </div>
-                          <span style={{ flex: 1 }}>
-                            <span style={{ ...s.typeBadge, background: statusColor(r.status).bg, color: statusColor(r.status).color }}>{r.status}</span>
-                          </span>
-                          {r.status === 'Pending' ? (
-                            // Pending residents haven't moved in yet — show their expected move-in date
-                            <span style={{ flex: 1, fontSize: '14px', color: (r.expected_move_in_date || r.start_date) ? '#b45309' : '#71717a' }}
-                              title="Expected move-in">
-                              {(r.expected_move_in_date || r.start_date)
-                                ? `Exp. ${r.expected_move_in_date || r.start_date}`
-                                : <span style={{ fontStyle: 'italic' }}>No date set</span>}
-                            </span>
-                          ) : (
-                            <span style={{ flex: 1, color: '#52525b', fontSize: '14px' }}>{r.start_date || '—'}</span>
-                          )}
-                          <span style={{ flex: 1, color: parseFloat(r.balance) > 0 ? '#dc2626' : '#16a34a', fontSize: '14px', fontWeight: '500' }}>{formatBalance(r.balance)}</span>
-                          <div style={{ flex: 2 }} onClick={e => e.stopPropagation()}>
-                            {editingNotes.hasOwnProperty(r.id) ? (
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                                <textarea autoFocus value={editingNotes[r.id]}
-                                  onChange={e => setEditingNotes(prev => ({ ...prev, [r.id]: e.target.value }))}
-                                  onBlur={() => saveNotes(r.id)}
-                                  onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveNotes(r.id); } }}
-                                  rows={2} placeholder="Add a note..."
-                                  style={{ width: '100%', backgroundColor: '#ffffff', border: '1px solid #71717a', borderRadius: '6px', padding: '6px 8px', color: '#18181b', fontSize: '14px', resize: 'none', boxSizing: 'border-box', outline: 'none' }} />
-                                <span style={{ color: '#52525b', fontSize: '13px' }}>Enter to save · Shift+Enter for new line</span>
-                              </div>
-                            ) : (
-                              <div onClick={e => { e.stopPropagation(); startEditingNotes(r.id, r.staff_notes); }}
-                                style={{ color: r.staff_notes ? '#52525b' : '#4b5563', fontSize: '14px', lineHeight: '1.4', cursor: 'text', minHeight: '20px', padding: '4px 6px', borderRadius: '6px', border: '1px solid transparent', transition: 'border-color 0.15s' }}
-                                onMouseEnter={e => e.currentTarget.style.borderColor = '#4b5563'}
-                                onMouseLeave={e => e.currentTarget.style.borderColor = 'transparent'}>
-                                {r.staff_notes || <span style={{ fontStyle: 'italic' }}>Click to add notes...</span>}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
+              {renderHouseSection("🩷 Women's Houses", womenHousesList, { bg: '#fdf2f8', border: '#f9a8d4', color: '#9d174d' })}
+              {renderHouseSection("🩵 Men's Houses", menHousesList, { bg: '#eff6ff', border: '#93c5fd', color: '#1e40af' })}
+              {otherHousesList.length > 0 && renderHouseSection('🏠 Other Houses', otherHousesList, { bg: '#f4f4f5', border: '#d4d4d8', color: '#3f3f46' })}
+              {renderHouseSection('🤝 Kinship Houses', kinshipHousesList, { bg: '#f5f3ff', border: '#c4b5fd', color: '#6d28d9' })}
+              {renderLiveOutsRoster(liveOutsRoster)}
               {allResidents.length === 0 && <p style={{ color: '#52525b' }}>{isHouseManagerRole ? 'No residents found in your assigned houses.' : 'No active residents found.'}</p>}
             </div>
           )}
