@@ -247,6 +247,14 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
   const [didNotMoveInReason, setDidNotMoveInReason] = useState('');
   const [houseChatUnread, setHouseChatUnread] = useState({});
   const [houseFormsPending, setHouseFormsPending] = useState({});
+  // Approved move-outs, keyed by the client_id who is moving out, so a staff member
+  // can link a specific incoming resident to that exact bed — e.g. "Lacey McVey moving
+  // out 12/24, Natalie Olivais moving in 12/31" shown side by side on the same row.
+  const [moveOutLinks, setMoveOutLinks] = useState({});
+  const [assigningMoveOut, setAssigningMoveOut] = useState(null); // move_out_requests.id currently showing the picker
+  const [incomingSearch, setIncomingSearch] = useState('');
+  const [incomingSearchResults, setIncomingSearchResults] = useState([]);
+  const [savingIncomingLink, setSavingIncomingLink] = useState(false);
 
   // ── Search (highlights only — nothing is hidden) ──
   const [search, setSearch] = useState('');
@@ -325,7 +333,7 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
         query,
         supabase.from('clients').select('id, full_name, first_name, last_name, status, level, start_date, phone, staff_notes, house_id, room_type, room_id, bed_number, expected_move_in_date, photo_url').in('status', ['Active', 'Pending']).order('full_name'),
         supabase.from('move_out_requests').select('house_id').eq('status', 'pending'),
-        supabase.from('move_out_requests').select('house_id, requested_move_out_date, clients(full_name)')
+        supabase.from('move_out_requests').select('id, client_id, house_id, requested_move_out_date, incoming_client_id')
           .eq('status', 'approved')
           .gte('requested_move_out_date', new Date().toISOString().split('T')[0])
           .order('requested_move_out_date', { ascending: true }),
@@ -335,10 +343,26 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
       (pendingMoveOuts || []).forEach(r => { moveOutCountMap[r.house_id] = (moveOutCountMap[r.house_id] || 0) + 1; });
       const overnightCountMap = {};
       (pendingOvernights || []).forEach(r => { overnightCountMap[r.house_id] = (overnightCountMap[r.house_id] || 0) + 1; });
+
+      // Names come from the already-fetched client list rather than an embedded join,
+      // since move_out_requests now has two FKs into clients (the mover-out and, once
+      // linked, the incoming resident) and we don't need Supabase to disambiguate that.
+      const nameById = {};
+      (clientsData || []).forEach(c => { nameById[c.id] = c.full_name; });
+
       const approvedMoveOutMap = {};
+      const moveOutLinkMap = {};
       (approvedMoveOuts || []).forEach(r => {
         if (!approvedMoveOutMap[r.house_id]) approvedMoveOutMap[r.house_id] = [];
-        approvedMoveOutMap[r.house_id].push({ name: r.clients?.full_name || 'Resident', date: r.requested_move_out_date });
+        approvedMoveOutMap[r.house_id].push({ name: nameById[r.client_id] || 'Resident', date: r.requested_move_out_date });
+        const incoming = (clientsData || []).find(c => c.id === r.incoming_client_id);
+        moveOutLinkMap[r.client_id] = {
+          moveOutRequestId: r.id,
+          date: r.requested_move_out_date,
+          incomingClientId: r.incoming_client_id || null,
+          incomingName: incoming?.full_name || null,
+          incomingMoveInDate: incoming?.expected_move_in_date || incoming?.start_date || null,
+        };
       });
 
       // Calculate real balances from charges and payments
@@ -361,6 +385,7 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
       }));
       setHouses(enriched);
       setAllResidents(clientsWithBalance);
+      setMoveOutLinks(moveOutLinkMap);
       setLastRefreshed(new Date());
     } finally {
       setLoading(false);
@@ -468,6 +493,43 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
     if (onHouseReopened) onHouseReopened();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reopenHouseId, houses]);
+
+  // Debounced search for the "+ Assign incoming resident" picker — searches Pending
+  // clients by name so staff can link whoever is taking over a specific move-out's bed.
+  useEffect(() => {
+    if (!assigningMoveOut || incomingSearch.trim().length < 2) { setIncomingSearchResults([]); return; }
+    const handle = setTimeout(async () => {
+      const { data } = await supabase.from('clients')
+        .select('id, full_name, status, house_id, expected_move_in_date, start_date, houses(name)')
+        .eq('status', 'Pending')
+        .ilike('full_name', `%${incomingSearch.trim()}%`)
+        .order('full_name')
+        .limit(8);
+      setIncomingSearchResults(data || []);
+    }, 300);
+    return () => clearTimeout(handle);
+  }, [assigningMoveOut, incomingSearch]);
+
+  const linkIncomingResident = async (moveOutRequestId, incomingClientId) => {
+    setSavingIncomingLink(true);
+    const { error } = await supabase.from('move_out_requests')
+      .update({ incoming_client_id: incomingClientId })
+      .eq('id', moveOutRequestId);
+    setSavingIncomingLink(false);
+    if (error) { alert('Error linking incoming resident: ' + error.message); return; }
+    setAssigningMoveOut(null);
+    setIncomingSearch('');
+    setIncomingSearchResults([]);
+    loadAllData(true);
+  };
+
+  const unlinkIncomingResident = async (moveOutRequestId) => {
+    const { error } = await supabase.from('move_out_requests')
+      .update({ incoming_client_id: null })
+      .eq('id', moveOutRequestId);
+    if (error) { alert('Error removing link: ' + error.message); return; }
+    loadAllData(true);
+  };
 
   const confirmMoveIn = async () => {
     if (!moveInModal) return;
@@ -935,6 +997,54 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
                     {highlight(r.full_name)}
                   </span>
                   <p style={{ color: '#4b5563', fontSize: '14px', margin: '2px 0 0 0' }}>{r.status === 'Active' && r.level ? `Level ${r.level}` : '—'}</p>
+                  {moveOutLinks[r.id] && (
+                    <div style={{ marginTop: '4px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }} onClick={e => e.stopPropagation()}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', background: '#fee2e2', border: '1px solid #b22222', color: '#b22222', borderRadius: '20px', padding: '2px 8px', fontSize: '12px', fontWeight: '600' }}>
+                        🚪 Moving out {new Date(moveOutLinks[r.id].date + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                      </span>
+                      {moveOutLinks[r.id].incomingClientId ? (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', background: '#dcfce7', border: '1px solid #16a34a', color: '#16a34a', borderRadius: '20px', padding: '2px 8px', fontSize: '12px', fontWeight: '600' }}>
+                          → {moveOutLinks[r.id].incomingName || 'Resident'} moving in {moveOutLinks[r.id].incomingMoveInDate ? new Date(moveOutLinks[r.id].incomingMoveInDate + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'soon'}
+                          {hasFullAccess && (
+                            <button onClick={() => unlinkIncomingResident(moveOutLinks[r.id].moveOutRequestId)} title="Remove link"
+                              style={{ background: 'none', border: 'none', color: '#16a34a', cursor: 'pointer', fontSize: '12px', padding: 0, marginLeft: '2px' }}>✕</button>
+                          )}
+                        </span>
+                      ) : hasFullAccess ? (
+                        assigningMoveOut === moveOutLinks[r.id].moveOutRequestId ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                            <input autoFocus value={incomingSearch} onChange={e => setIncomingSearch(e.target.value)}
+                              disabled={savingIncomingLink}
+                              placeholder="Search pending residents..."
+                              style={{ fontSize: '13px', padding: '4px 8px', borderRadius: '6px', border: '1px solid #c9c9cf', width: '210px' }} />
+                            {savingIncomingLink && <span style={{ fontSize: '12px', color: '#71717a' }}>Saving...</span>}
+                            {!savingIncomingLink && incomingSearchResults.length > 0 && (
+                              <div style={{ background: '#ffffff', border: '1px solid #c9c9cf', borderRadius: '8px', boxShadow: '0 4px 12px rgba(0,0,0,0.12)', maxHeight: '180px', overflowY: 'auto', width: '230px' }}>
+                                {incomingSearchResults.map(c => (
+                                  <div key={c.id} onClick={() => linkIncomingResident(moveOutLinks[r.id].moveOutRequestId, c.id)}
+                                    style={{ padding: '6px 10px', fontSize: '13px', cursor: 'pointer', borderBottom: '1px solid #f0f0f0' }}
+                                    onMouseEnter={e => e.currentTarget.style.background = '#f7f7f9'}
+                                    onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
+                                    <div style={{ color: '#18181b', fontWeight: '500' }}>{c.full_name}</div>
+                                    <div style={{ color: '#71717a', fontSize: '12px' }}>{c.houses?.name ? `Pending at ${c.houses.name}` : 'Pending, no house yet'}</div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                            <button onClick={() => { setAssigningMoveOut(null); setIncomingSearch(''); setIncomingSearchResults([]); }}
+                              style={{ fontSize: '12px', color: '#71717a', background: 'none', border: 'none', cursor: 'pointer', padding: 0, textAlign: 'left' }}>
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button onClick={() => { setAssigningMoveOut(moveOutLinks[r.id].moveOutRequestId); setIncomingSearch(''); setIncomingSearchResults([]); }}
+                            style={{ background: 'none', border: '1px dashed #9ca3af', color: '#52525b', borderRadius: '20px', padding: '2px 10px', fontSize: '12px', cursor: 'pointer' }}>
+                            + Assign incoming resident
+                          </button>
+                        )
+                      ) : null}
+                    </div>
+                  )}
                 </div>
               </div>
               <span style={{ flex: 1 }}>
