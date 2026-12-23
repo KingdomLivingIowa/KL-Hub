@@ -1068,13 +1068,27 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
                 <span style={{ ...s.typeBadge, background: statusColor(r.status).bg, color: statusColor(r.status).color }}>{r.status}</span>
               </span>
               {r.status === 'Pending' ? (
-                // Pending residents haven't moved in yet — show their expected move-in date
-                <span style={{ flex: 1, fontSize: '14px', color: (r.expected_move_in_date || r.start_date) ? '#b45309' : '#71717a' }}
-                  title="Expected move-in">
-                  {(r.expected_move_in_date || r.start_date)
-                    ? `Exp. ${r.expected_move_in_date || r.start_date}`
-                    : <span style={{ fontStyle: 'italic' }}>No date set</span>}
-                </span>
+                // Pending residents haven't moved in yet — show their expected move-in date,
+                // plus quick actions so staff don't have to open the house modal just to
+                // confirm (or back out) a move-in.
+                <div style={{ flex: 1 }} onClick={e => e.stopPropagation()}>
+                  <span style={{ fontSize: '14px', color: (r.expected_move_in_date || r.start_date) ? '#b45309' : '#71717a' }}
+                    title="Expected move-in">
+                    {(r.expected_move_in_date || r.start_date)
+                      ? `Exp. ${r.expected_move_in_date || r.start_date}`
+                      : <span style={{ fontStyle: 'italic' }}>No date set</span>}
+                  </span>
+                  <div style={{ display: 'flex', gap: '4px', marginTop: '4px' }}>
+                    <button onClick={() => { setMoveInModal(r); setMoveInRoomType(r.room_type || 'Double'); setMoveInDate(r.expected_move_in_date || new Date().toISOString().split('T')[0]); setDidNotMoveInMode(false); }}
+                      style={{ background: '#16a34a', border: 'none', color: '#18181b', padding: '3px 8px', borderRadius: '6px', fontSize: '11px', cursor: 'pointer', fontWeight: '600' }}>
+                      ✓ Move-In
+                    </button>
+                    <button onClick={() => { setMoveInModal(r); setDidNotMoveInMode(true); }}
+                      style={{ background: 'transparent', border: '1px solid #fee2e2', color: '#dc2626', padding: '3px 8px', borderRadius: '6px', fontSize: '11px', cursor: 'pointer', fontWeight: '500' }}>
+                      Did Not Move In
+                    </button>
+                  </div>
+                </div>
               ) : (
                 <span style={{ flex: 1, color: '#52525b', fontSize: '14px' }}>{r.start_date || '—'}</span>
               )}
