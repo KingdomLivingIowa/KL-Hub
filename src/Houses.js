@@ -531,6 +531,19 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
     loadAllData(true);
   };
 
+  // For when an approved move-out never actually happens — e.g. someone went to
+  // Level 4 / Live-Outs and then came back to the same house without ever leaving
+  // the program. Marks the request cancelled instead of deleting it, so there's
+  // still a record of what was approved and why it didn't go through.
+  const cancelMoveOut = async (moveOutRequestId) => {
+    if (!window.confirm("Cancel this move-out? Use this when someone decided to stay — it won't delete their history, just stops showing them as moving out.")) return;
+    const { error } = await supabase.from('move_out_requests')
+      .update({ status: 'cancelled' })
+      .eq('id', moveOutRequestId);
+    if (error) { alert('Error cancelling move-out: ' + error.message); return; }
+    loadAllData(true);
+  };
+
   const confirmMoveIn = async () => {
     if (!moveInModal) return;
     setSavingMoveIn(true);
@@ -1001,6 +1014,10 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
                     <div style={{ marginTop: '4px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }} onClick={e => e.stopPropagation()}>
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', background: '#fee2e2', border: '1px solid #b22222', color: '#b22222', borderRadius: '20px', padding: '2px 8px', fontSize: '12px', fontWeight: '600' }}>
                         🚪 Moving out {new Date(moveOutLinks[r.id].date + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                        {hasFullAccess && (
+                          <button onClick={() => cancelMoveOut(moveOutLinks[r.id].moveOutRequestId)} title="Cancel — they're staying"
+                            style={{ background: 'none', border: 'none', color: '#b22222', cursor: 'pointer', fontSize: '12px', padding: 0, marginLeft: '2px' }}>✕</button>
+                        )}
                       </span>
                       {moveOutLinks[r.id].incomingClientId ? (
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', background: '#dcfce7', border: '1px solid #16a34a', color: '#16a34a', borderRadius: '20px', padding: '2px 8px', fontSize: '12px', fontWeight: '600' }}>
