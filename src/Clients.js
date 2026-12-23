@@ -2728,25 +2728,30 @@ function Clients({ pendingClientId, onClientOpened, onBackToHouses, onBackToAdmi
       ) : (
         <>
           <div style={st.table}>
-            <div style={st.tableHeader}>
-              <span style={{ flex: 2 }}>Name</span>
-              <span style={{ flex: 1 }}>Status</span>
-              <span style={{ flex: 1 }}>Level</span>
-              <span style={{ flex: 2 }}>House</span>
-              <span style={{ flex: 1 }}>Start Date</span>
-            </div>
-            {clients.map(c => (
-              <div key={c.id} style={st.row} onClick={() => openProfile(c)}>
-                <span style={{ flex: 2, display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <Avatar name={c.full_name} photoUrl={c.photo_url} size={34} fontSize={13} />
-                  <span style={{ color: '#18181b', fontWeight: '500' }}>{c.full_name}</span>
-                </span>
-                <span style={{ flex: 1 }}><span style={{ ...st.badge, background: statusColor(c.status).bg, color: statusColor(c.status).color }}>{c.status || '—'}</span></span>
-                <span style={{ flex: 1, color: '#52525b' }}>{c.status === 'Active' && c.level ? `Level ${c.level}` : '—'}</span>
-                <span style={{ flex: 2, color: '#52525b' }}>{c.house_name || '—'}</span>
-                <span style={{ flex: 1, color: '#52525b' }}>{c.start_date || '—'}</span>
+            {/* Scrolls sideways on narrow screens instead of squeezing every
+                column down to nothing — the header and rows share the same
+                minWidth so they scroll together. */}
+            <div style={{ overflowX: 'auto' }}>
+              <div style={{ ...st.tableHeader, minWidth: 680 }}>
+                <span style={{ flex: 2 }}>Name</span>
+                <span style={{ flex: 1 }}>Status</span>
+                <span style={{ flex: 1 }}>Level</span>
+                <span style={{ flex: 2 }}>House</span>
+                <span style={{ flex: 1 }}>Start Date</span>
               </div>
-            ))}
+              {clients.map(c => (
+                <div key={c.id} style={{ ...st.row, minWidth: 680 }} onClick={() => openProfile(c)}>
+                  <span style={{ flex: 2, display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <Avatar name={c.full_name} photoUrl={c.photo_url} size={34} fontSize={13} />
+                    <span style={{ color: '#18181b', fontWeight: '500' }}>{c.full_name}</span>
+                  </span>
+                  <span style={{ flex: 1 }}><span style={{ ...st.badge, background: statusColor(c.status).bg, color: statusColor(c.status).color }}>{c.status || '—'}</span></span>
+                  <span style={{ flex: 1, color: '#52525b' }}>{c.status === 'Active' && c.level ? `Level ${c.level}` : '—'}</span>
+                  <span style={{ flex: 2, color: '#52525b' }}>{c.house_name || '—'}</span>
+                  <span style={{ flex: 1, color: '#52525b' }}>{c.start_date || '—'}</span>
+                </div>
+              ))}
+            </div>
           </div>
           {totalPages > 1 && (
             <div style={st.pagination}>

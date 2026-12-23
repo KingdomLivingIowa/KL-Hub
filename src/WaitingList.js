@@ -392,8 +392,12 @@ function WaitingList({ onOpenClient, setActivePage }) {
         <p style={styles.empty}>No one on the {activeList} list yet.</p>
       ) : (
         <div style={{ background: '#f7f7f9', borderRadius: 10, border: '1px solid #c9c9cf', overflow: 'hidden' }}>
+          {/* Scrolls sideways on narrow screens instead of squeezing Notes
+              and the Remove button down to nothing — each row below has a
+              minWidth matching this header so they all scroll together. */}
+          <div style={{ overflowX: 'auto' }}>
           {/* Header row */}
-          <div style={{ display: 'grid', gridTemplateColumns: '28px 2fr 180px 2fr auto', gap: 8, padding: '10px 14px', background: '#ffffff', borderBottom: '1px solid #b0b0b7' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '28px 2fr 180px 2fr 90px', gap: 8, padding: '10px 14px', background: '#ffffff', borderBottom: '1px solid #b0b0b7', minWidth: 720 }}>
             {['#', 'Name', 'Ready Date', 'Notes', ''].map((h, i) => (
               <span key={i} style={{ fontSize: 11, color: '#b22222', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em' }}>{h}</span>
             ))}
@@ -404,7 +408,7 @@ function WaitingList({ onOpenClient, setActivePage }) {
             const matched = isMatch(client);
             return (
               <div key={client.id} ref={client.id === firstMatchId ? firstMatchRef : null}
-                style={{ display: 'grid', gridTemplateColumns: '28px 2fr 180px 2fr auto', gap: 8, padding: '10px 14px', alignItems: 'center', background: matched ? '#fef9c3' : (idx % 2 === 0 ? 'transparent' : '#f7f7f9'), borderBottom: '1px solid #c9c9cf', borderLeft: matched ? '4px solid #eab308' : '4px solid transparent' }}>
+                style={{ display: 'grid', gridTemplateColumns: '28px 2fr 180px 2fr 90px', gap: 8, padding: '10px 14px', alignItems: 'center', background: matched ? '#fef9c3' : (idx % 2 === 0 ? 'transparent' : '#f7f7f9'), borderBottom: '1px solid #c9c9cf', borderLeft: matched ? '4px solid #eab308' : '4px solid transparent', minWidth: 720 }}>
                 <span style={{ fontSize: 13, color: '#71717a', fontWeight: 600 }}>{idx + 1}</span>
 
                 {/* Name */}
@@ -469,6 +473,7 @@ function WaitingList({ onOpenClient, setActivePage }) {
               </div>
             );
           })}
+          </div>
         </div>
       )}
 

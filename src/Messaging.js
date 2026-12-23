@@ -1,9 +1,11 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from './supabaseClient';
 import { useUser } from './UserContext';
+import { useIsMobile } from './useIsMobile';
 
 function Messaging() {
   const { user } = useUser();
+  const isMobile = useIsMobile();
   const [myUserId, setMyUserId] = useState(user?.id || null);
   const [myFullName, setMyFullName] = useState('');
 
@@ -477,7 +479,7 @@ function Messaging() {
   return (
     <div style={ms.container}>
       {/* Sidebar */}
-      <div style={ms.sidebar}>
+      <div style={isMobile ? { ...ms.sidebar, width: '100%', display: selectedConv ? 'none' : 'flex' } : ms.sidebar}>
         <div style={ms.sidebarHeader}>
           {totalUnread > 0 && <span style={ms.unreadBadge}>{totalUnread}</span>}
           <button onClick={() => { setShowNewChat(!showNewChat); setSelectedMembers([]); setGroupChatName(''); setContactSearch(''); }}
@@ -638,7 +640,7 @@ function Messaging() {
       </div>
 
       {/* Chat area */}
-      <div style={ms.chatArea}>
+      <div style={isMobile ? { ...ms.chatArea, width: '100%', display: selectedConv ? 'flex' : 'none' } : ms.chatArea}>
         {!selectedConv ? (
           <div style={ms.emptyState}>
             <p style={{ fontSize: '32px', margin: '0 0 12px 0' }}>💬</p>
@@ -650,6 +652,12 @@ function Messaging() {
             <div style={{ ...ms.chatHeader, position: 'relative' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  {isMobile && (
+                    <button onClick={() => setSelectedConv(null)} aria-label="Back to conversations"
+                      style={{ background: 'transparent', border: 'none', color: '#2563eb', fontSize: '20px', cursor: 'pointer', padding: '0 4px 0 0', flexShrink: 0 }}>
+                      ←
+                    </button>
+                  )}
                   <div style={{ ...ms.avatar, background: selectedConv.type === 'group' ? '#dbeafe' : '#f3e8ff', color: selectedConv.type === 'group' ? '#2563eb' : '#9333ea', fontSize: '14px' }}>
                     {selectedConv.type === 'group' ? '#' : initials(getConvName(selectedConv))}
                   </div>

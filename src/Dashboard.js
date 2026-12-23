@@ -20,6 +20,7 @@ import Timesheets from './Timesheets';
 import Vouchers from './Vouchers';
 import SorGrant from './SorGrant';
 import { TimeClockWidget } from './TimeClock';
+import { useIsMobile } from './useIsMobile';
 import klLogo from './kingdom-living-logo.jpg';
 
 const DEFAULT_NOTIF_PREFS = {
@@ -49,20 +50,6 @@ const WAITING_LISTS = [
   'DOC Women', 'Community Women', 'Treatment Women',
 ];
 
-// The whole app is styled with inline style objects (no CSS file / media
-// queries), so "responsive" here means tracking the window width in state
-// and picking different inline styles — same pattern as everything else in
-// this codebase, just driven by JS instead of CSS breakpoints.
-const MOBILE_BREAKPOINT = 768;
-function useIsMobile() {
-  const [isMobile, setIsMobile] = useState(() => window.innerWidth <= MOBILE_BREAKPOINT);
-  useEffect(() => {
-    const onResize = () => setIsMobile(window.innerWidth <= MOBILE_BREAKPOINT);
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
-  return isMobile;
-}
 
 function DashboardHome({ counts, currentUser }) {
   const { isHouseManagerRole, assignedHouseIds } = useUser();
