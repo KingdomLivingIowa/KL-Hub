@@ -49,8 +49,24 @@ const WAITING_LISTS = [
   'DOC Women', 'Community Women', 'Treatment Women',
 ];
 
+// The whole app is styled with inline style objects (no CSS file / media
+// queries), so "responsive" here means tracking the window width in state
+// and picking different inline styles — same pattern as everything else in
+// this codebase, just driven by JS instead of CSS breakpoints.
+const MOBILE_BREAKPOINT = 768;
+function useIsMobile() {
+  const [isMobile, setIsMobile] = useState(() => window.innerWidth <= MOBILE_BREAKPOINT);
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth <= MOBILE_BREAKPOINT);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  return isMobile;
+}
+
 function DashboardHome({ counts, currentUser }) {
   const { isHouseManagerRole, assignedHouseIds } = useUser();
+  const isMobile = useIsMobile();
 
   const [houses, setHouses] = useState([]);
   const [alerts, setAlerts] = useState([]);
@@ -365,7 +381,7 @@ function DashboardHome({ counts, currentUser }) {
       {loadingDashboard ? (
         <p style={{ color: '#52525b', fontSize: '14px', marginTop: '32px' }}>Loading dashboard...</p>
       ) : (
-        <div style={ds.contentGrid}>
+        <div style={{ ...ds.contentGrid, gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr' }}>
 
           {/* Left column */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
@@ -603,6 +619,13 @@ function BedStat({ label, value, color }) {
 function DashboardInner({ user }) {
   const [activePage, setActivePage] = useState('home');
   const [counts, setCounts] = useState({ pending: 0, waitingList: 0, active: 0, houses: 0, maintenanceOpen: 0, vacationPending: 0 });
+  const isMobile = useIsMobile();
+  // On mobile the sidebar becomes a slide-in drawer instead of a permanent
+  // 230px column, opened with a hamburger button in the header.
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  // Picking a page should always close the drawer on mobile, or the new
+  // page is left hidden behind it.
+  const goToPage = (id) => { setActivePage(id); setMobileNavOpen(false); };
 
   // Real-time: update pending badge instantly when applications change
   useEffect(() => {
@@ -788,9 +811,17 @@ const memberships = allMemberships.filter(m => !houseConvIds.has(m.conversation_
 
   return (
     <div style={styles.container}>
-      <div style={styles.sidebar}>
+      {/* Dark backdrop behind the drawer on mobile — tapping it closes the menu */}
+      {isMobile && mobileNavOpen && (
+        <div style={styles.backdrop} onClick={() => setMobileNavOpen(false)} />
+      )}
+
+      <div style={styles.sidebar(isMobile, mobileNavOpen)}>
         <div style={styles.sidebarLogo}>
           <img src={klLogo} alt="Kingdom Living Iowa" style={{ width: '100%', maxWidth: '160px', borderRadius: '8px', objectFit: 'cover', display: 'block' }} />
+          {isMobile && (
+            <button onClick={() => setMobileNavOpen(false)} aria-label="Close menu" style={styles.closeDrawerBtn}>✕</button>
+          )}
         </div>
         <nav style={styles.nav}>
           {[null, ...NAV_GROUPS].map(group => {
@@ -800,7 +831,7 @@ const memberships = allMemberships.filter(m => !houseConvIds.has(m.conversation_
               <div key={group || 'top'} style={group ? styles.navGroup : undefined}>
                 {group && <p style={styles.navGroupLabel}>{group}</p>}
                 {items.map(item => (
-                  <button key={item.id} onClick={() => setActivePage(item.id)}
+                  <button key={item.id} onClick={() => goToPage(item.id)}
                     style={{ ...styles.navItem, ...(activePage === item.id ? styles.navItemActive : {}) }}>
                     {item.label}
                     {item.id === 'admissions' && counts.pending > 0 && (
@@ -827,7 +858,7 @@ const memberships = allMemberships.filter(m => !houseConvIds.has(m.conversation_
             <div style={styles.settingsSection}>
               <p style={styles.settingsSectionLabel}>Settings</p>
               {settingsItems.map(item => (
-                <button key={item.id} onClick={() => setActivePage(item.id)}
+                <button key={item.id} onClick={() => goToPage(item.id)}
                   style={{ ...styles.navItem, ...(activePage === item.id ? styles.navItemActive : {}) }}>
                   {item.label}
                 </button>
@@ -843,11 +874,14 @@ const memberships = allMemberships.filter(m => !houseConvIds.has(m.conversation_
         </div>
       </div>
 
-      <div style={styles.main}>
-        <div style={styles.header}>
-          <h1 style={styles.pageTitle}>{getPageTitle()}</h1>
+      <div style={styles.main(isMobile)}>
+        <div style={styles.header(isMobile)}>
+          {isMobile && (
+            <button onClick={() => setMobileNavOpen(true)} aria-label="Open menu" style={styles.hamburgerBtn}>☰</button>
+          )}
+          <h1 style={styles.pageTitle(isMobile)}>{getPageTitle()}</h1>
         </div>
-        <div style={styles.content}>
+        <div style={styles.content(isMobile)}>
           {activePage === 'home' && <DashboardHome counts={counts} currentUser={user} />}
           {activePage === 'admissions' && canSeeAdmissions && (
             <Admissions
@@ -918,8 +952,23 @@ const ds = {
 
 const styles = {
   container: { display: 'flex', minHeight: '100vh', backgroundColor: '#ffffff', fontFamily: "'Inter', 'system-ui', -apple-system, sans-serif", fontSize: '15px', color: '#18181b' },
-  sidebar: { width: '230px', backgroundColor: '#f7f7f9', borderRight: '1px solid #e4e4e8', display: 'flex', flexDirection: 'column', position: 'fixed', height: '100vh' },
-  sidebarLogo: { padding: '20px 20px', borderBottom: '1px solid #e4e4e8' },
+  // On mobile the sidebar becomes a fixed-position drawer that slides in
+  // from the left over the content (instead of always taking up a 230px
+  // column), toggled by the hamburger button in the header.
+  sidebar: (isMobile, open) => ({
+    width: isMobile ? 'min(80vw, 270px)' : '230px',
+    backgroundColor: '#f7f7f9',
+    borderRight: '1px solid #e4e4e8',
+    display: 'flex',
+    flexDirection: 'column',
+    position: 'fixed',
+    height: '100vh',
+    zIndex: 1000,
+    boxShadow: isMobile && open ? '2px 0 16px rgba(0,0,0,0.25)' : 'none',
+    transform: isMobile ? (open ? 'translateX(0)' : 'translateX(-100%)') : 'none',
+    transition: isMobile ? 'transform 0.2s ease' : 'none',
+  }),
+  sidebarLogo: { padding: '20px 20px', borderBottom: '1px solid #e4e4e8', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' },
   logoText: { color: '#18181b', fontSize: '22px', fontWeight: '700', margin: '0' },
   logoSub: { color: '#52525b', fontSize: '13px', margin: '3px 0 0 0' },
   nav: { display: 'flex', flexDirection: 'column', padding: '12px 0', flex: 1, overflowY: 'auto', scrollbarWidth: 'none', msOverflowStyle: 'none' },
@@ -934,10 +983,16 @@ const styles = {
   userRole: { color: '#b22222', fontSize: '12px', fontWeight: '600', margin: '0 0 4px 0', textTransform: 'uppercase', letterSpacing: '0.05em' },
   userEmail: { color: '#52525b', fontSize: '12px', margin: '0 0 10px 0', wordBreak: 'break-all' },
   signOutBtn: { backgroundColor: 'transparent', border: '1px solid #71717a', color: '#52525b', padding: '8px 14px', borderRadius: '6px', fontSize: '13px', cursor: 'pointer', width: '100%' },
-  main: { marginLeft: '230px', flex: 1, display: 'flex', flexDirection: 'column' },
-  header: { backgroundColor: '#f7f7f9', borderBottom: '2px solid #8b1c1c', padding: '22px 36px' },
-  pageTitle: { color: '#18181b', fontSize: '26px', fontWeight: '700', margin: '0' },
-  content: { padding: '36px' },
+  // On mobile the drawer floats over the content instead of pushing it
+  // over, so main content always starts at the left edge.
+  main: (isMobile) => ({ marginLeft: isMobile ? 0 : '230px', flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }),
+  header: (isMobile) => ({ backgroundColor: '#f7f7f9', borderBottom: '2px solid #8b1c1c', padding: isMobile ? '14px 16px' : '22px 36px', display: 'flex', alignItems: 'center', gap: '12px' }),
+  pageTitle: (isMobile) => ({ color: '#18181b', fontSize: isMobile ? '19px' : '26px', fontWeight: '700', margin: '0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }),
+  content: (isMobile) => ({ padding: isMobile ? '16px' : '36px', overflowX: 'hidden' }),
+  // Semi-transparent layer behind the open mobile drawer — tapping it closes the menu
+  backdrop: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', zIndex: 999 },
+  hamburgerBtn: { background: 'transparent', border: '1px solid #c9c9cf', color: '#18181b', borderRadius: '8px', width: '38px', height: '38px', fontSize: '18px', cursor: 'pointer', flexShrink: 0 },
+  closeDrawerBtn: { background: 'transparent', border: 'none', color: '#52525b', fontSize: '20px', cursor: 'pointer', padding: '4px 8px', flexShrink: 0 },
 };
 
 function NotificationSettingsPage({ currentUser }) {
