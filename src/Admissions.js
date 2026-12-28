@@ -1953,6 +1953,7 @@ function MergeWizard({ app, existingClient, existingBalance, onClose, onMerge })
   // the client record (one-time intake details, not ongoing client fields).
   // Shown read-only for reference during merge — not written back to `clients`.
   const READ_ONLY_APP_FIELDS = [
+    { label: 'Correspondence Contact', appKey: 'correspondence_contact' },
     { label: 'Has Social Security Card?', appKey: 'has_ss_card' },
     { label: 'Lived Here Before?', appKey: 'lived_here_before' },
     { label: 'Has ID?', appKey: 'has_id' },
