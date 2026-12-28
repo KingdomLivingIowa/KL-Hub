@@ -2820,11 +2820,16 @@ function MoveOutRequestsTab({ houseId, houseName, onReviewed }) {
   const fetchRequests = useCallback(async () => {
     setLoading(true);
     let q = supabase.from('move_out_requests')
-      .select('*, clients(full_name, phone, level)')
+      // Disambiguated to the client_id FK — move_out_requests now has a second FK into
+      // clients (incoming_client_id, for the "who's moving into this bed" feature), so an
+      // unqualified clients(...) embed became ambiguous and PostgREST silently returned
+      // nothing instead of erroring loudly.
+      .select('*, clients!client_id(full_name, phone, level)')
       .eq('house_id', houseId)
       .order('created_at', { ascending: false });
     if (filter !== 'all') q = q.eq('status', filter);
-    const { data } = await q;
+    const { data, error } = await q;
+    if (error) console.error('Move-out requests fetch error:', error);
     setRequests(data || []);
     setLoading(false);
   }, [houseId, filter]);
