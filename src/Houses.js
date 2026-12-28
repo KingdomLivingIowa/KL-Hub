@@ -344,17 +344,19 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
       const overnightCountMap = {};
       (pendingOvernights || []).forEach(r => { overnightCountMap[r.house_id] = (overnightCountMap[r.house_id] || 0) + 1; });
 
-      // Names come from the already-fetched client list rather than an embedded join,
-      // since move_out_requests now has two FKs into clients (the mover-out and, once
-      // linked, the incoming resident) and we don't need Supabase to disambiguate that.
-      const nameById = {};
-      (clientsData || []).forEach(c => { nameById[c.id] = c.full_name; });
-
       const approvedMoveOutMap = {};
       const moveOutLinkMap = {};
       (approvedMoveOuts || []).forEach(r => {
+        // Only still show this as a pending move-out if the resident is actually
+        // still living here — once they're discharged (no longer Active/Pending at
+        // all) or moved to a different house, the move-out already happened (or is
+        // moot), so the badge should clear itself instead of sticking around
+        // showing a generic "Resident" name forever.
+        const mover = (clientsData || []).find(c => c.id === r.client_id);
+        const stillPendingHere = mover && mover.status === 'Active' && mover.house_id === r.house_id;
+        if (!stillPendingHere) return;
         if (!approvedMoveOutMap[r.house_id]) approvedMoveOutMap[r.house_id] = [];
-        approvedMoveOutMap[r.house_id].push({ name: nameById[r.client_id] || 'Resident', date: r.requested_move_out_date });
+        approvedMoveOutMap[r.house_id].push({ name: mover.full_name || 'Resident', date: r.requested_move_out_date });
         const incoming = (clientsData || []).find(c => c.id === r.incoming_client_id);
         moveOutLinkMap[r.client_id] = {
           moveOutRequestId: r.id,
