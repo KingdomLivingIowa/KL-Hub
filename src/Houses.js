@@ -356,7 +356,7 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
         const stillPendingHere = mover && mover.status === 'Active' && mover.house_id === r.house_id;
         if (!stillPendingHere) return;
         if (!approvedMoveOutMap[r.house_id]) approvedMoveOutMap[r.house_id] = [];
-        approvedMoveOutMap[r.house_id].push({ name: mover.full_name || 'Resident', date: r.requested_move_out_date });
+        approvedMoveOutMap[r.house_id].push({ id: r.id, name: mover.full_name || 'Resident', date: r.requested_move_out_date });
         const incoming = (clientsData || []).find(c => c.id === r.incoming_client_id);
         moveOutLinkMap[r.client_id] = {
           moveOutRequestId: r.id,
@@ -1342,6 +1342,10 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
                           borderRadius: '20px', padding: '3px 10px', fontSize: '12px', fontWeight: '600',
                         }}>
                           ✓ {mo.name} moving out {new Date(mo.date + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                          {hasFullAccess && (
+                            <button onClick={e => { e.stopPropagation(); cancelMoveOut(mo.id); }} title="Cancel — they're staying"
+                              style={{ background: 'none', border: 'none', color: '#16a34a', cursor: 'pointer', fontSize: '12px', padding: 0, marginLeft: '2px' }}>✕</button>
+                          )}
                         </span>
                       ))}
                     </div>
