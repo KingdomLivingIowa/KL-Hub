@@ -321,7 +321,7 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
         query,
         supabase.from('clients').select('id, full_name, first_name, last_name, status, level, start_date, phone, staff_notes, house_id, room_type, room_id, bed_number, expected_move_in_date, photo_url').in('status', ['Active', 'Pending']).order('full_name'),
         supabase.from('move_out_requests').select('house_id').eq('status', 'pending'),
-        supabase.from('move_out_requests').select('house_id, requested_move_out_date, clients(full_name)')
+        supabase.from('move_out_requests').select('house_id, requested_move_out_date, clients!move_out_requests_client_id_fkey(full_name)')
           .eq('status', 'approved')
           .gte('requested_move_out_date', new Date().toISOString().split('T')[0])
           .order('requested_move_out_date', { ascending: true }),
@@ -2533,7 +2533,7 @@ function MoveOutRequestsTab({ houseId, houseName, onReviewed }) {
   const fetchRequests = useCallback(async () => {
     setLoading(true);
     let q = supabase.from('move_out_requests')
-      .select('*, clients(full_name, phone, level)')
+      .select('*, clients!move_out_requests_client_id_fkey(full_name, phone, level)')
       .eq('house_id', houseId)
       .order('created_at', { ascending: false });
     if (filter !== 'all') q = q.eq('status', filter);
