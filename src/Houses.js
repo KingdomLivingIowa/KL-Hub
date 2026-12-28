@@ -213,10 +213,6 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
   const [showAdd, setShowAdd] = useState(false);
   const [selected, setSelected] = useState(null);
   const [residents, setResidents] = useState([]);
-  // clientId -> list_type, for residents who are also on a bed waiting list
-  // while still living here (Live-Outs or Level 4) — shows the "waiting for
-  // a bed" badge next to their name.
-  const [residentWaitlist, setResidentWaitlist] = useState({});
   const [activeTab, setActiveTab] = useState('residents');
   const [rooms, setRooms] = useState([]);
   const [timeline, setTimeline] = useState([]);
@@ -247,14 +243,6 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
   const [didNotMoveInReason, setDidNotMoveInReason] = useState('');
   const [houseChatUnread, setHouseChatUnread] = useState({});
   const [houseFormsPending, setHouseFormsPending] = useState({});
-  // Approved move-outs, keyed by the client_id who is moving out, so a staff member
-  // can link a specific incoming resident to that exact bed — e.g. "Lacey McVey moving
-  // out 12/24, Natalie Olivais moving in 12/31" shown side by side on the same row.
-  const [moveOutLinks, setMoveOutLinks] = useState({});
-  const [assigningMoveOut, setAssigningMoveOut] = useState(null); // move_out_requests.id currently showing the picker
-  const [incomingSearch, setIncomingSearch] = useState('');
-  const [incomingSearchResults, setIncomingSearchResults] = useState([]);
-  const [savingIncomingLink, setSavingIncomingLink] = useState(false);
 
   // ── Search (highlights only — nothing is hidden) ──
   const [search, setSearch] = useState('');
@@ -333,7 +321,7 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
         query,
         supabase.from('clients').select('id, full_name, first_name, last_name, status, level, start_date, phone, staff_notes, house_id, room_type, room_id, bed_number, expected_move_in_date, photo_url').in('status', ['Active', 'Pending']).order('full_name'),
         supabase.from('move_out_requests').select('house_id').eq('status', 'pending'),
-        supabase.from('move_out_requests').select('id, client_id, house_id, requested_move_out_date, incoming_client_id')
+        supabase.from('move_out_requests').select('house_id, requested_move_out_date, clients(full_name)')
           .eq('status', 'approved')
           .gte('requested_move_out_date', new Date().toISOString().split('T')[0])
           .order('requested_move_out_date', { ascending: true }),
@@ -343,28 +331,10 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
       (pendingMoveOuts || []).forEach(r => { moveOutCountMap[r.house_id] = (moveOutCountMap[r.house_id] || 0) + 1; });
       const overnightCountMap = {};
       (pendingOvernights || []).forEach(r => { overnightCountMap[r.house_id] = (overnightCountMap[r.house_id] || 0) + 1; });
-
       const approvedMoveOutMap = {};
-      const moveOutLinkMap = {};
       (approvedMoveOuts || []).forEach(r => {
-        // Only still show this as a pending move-out if the resident is actually
-        // still living here — once they're discharged (no longer Active/Pending at
-        // all) or moved to a different house, the move-out already happened (or is
-        // moot), so the badge should clear itself instead of sticking around
-        // showing a generic "Resident" name forever.
-        const mover = (clientsData || []).find(c => c.id === r.client_id);
-        const stillPendingHere = mover && mover.status === 'Active' && mover.house_id === r.house_id;
-        if (!stillPendingHere) return;
         if (!approvedMoveOutMap[r.house_id]) approvedMoveOutMap[r.house_id] = [];
-        approvedMoveOutMap[r.house_id].push({ id: r.id, name: mover.full_name || 'Resident', date: r.requested_move_out_date });
-        const incoming = (clientsData || []).find(c => c.id === r.incoming_client_id);
-        moveOutLinkMap[r.client_id] = {
-          moveOutRequestId: r.id,
-          date: r.requested_move_out_date,
-          incomingClientId: r.incoming_client_id || null,
-          incomingName: incoming?.full_name || null,
-          incomingMoveInDate: incoming?.expected_move_in_date || incoming?.start_date || null,
-        };
+        approvedMoveOutMap[r.house_id].push({ name: r.clients?.full_name || 'Resident', date: r.requested_move_out_date });
       });
 
       // Calculate real balances from charges and payments
@@ -387,7 +357,6 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
       }));
       setHouses(enriched);
       setAllResidents(clientsWithBalance);
-      setMoveOutLinks(moveOutLinkMap);
       setLastRefreshed(new Date());
     } finally {
       setLoading(false);
@@ -442,18 +411,6 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
     const checks = {};
     (residentsWithBalance).forEach(r => { checks[r.id] = { name: r.full_name, value: '' }; });
     setResidentChecks(checks);
-
-    // Who here is ALSO on a bed waiting list (e.g. doing Live-Outs or at
-    // Level 4 while they wait for a regular bed to open up)?
-    if (clientIds.length > 0) {
-      const { data: wl } = await supabase.from('waiting_list')
-        .select('client_id, list_type').eq('status', 'waiting').in('client_id', clientIds);
-      const wlMap = {};
-      (wl || []).forEach(w => { wlMap[w.client_id] = w.list_type; });
-      setResidentWaitlist(wlMap);
-    } else {
-      setResidentWaitlist({});
-    }
   }, []);
 
   const fetchRooms = useCallback(async (houseId) => {
@@ -495,56 +452,6 @@ function Houses({ onOpenClient, reopenHouseId, onHouseReopened }) {
     if (onHouseReopened) onHouseReopened();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reopenHouseId, houses]);
-
-  // Debounced search for the "+ Assign incoming resident" picker — searches Pending
-  // clients by name so staff can link whoever is taking over a specific move-out's bed.
-  useEffect(() => {
-    if (!assigningMoveOut || incomingSearch.trim().length < 2) { setIncomingSearchResults([]); return; }
-    const handle = setTimeout(async () => {
-      const { data } = await supabase.from('clients')
-        .select('id, full_name, status, house_id, expected_move_in_date, start_date, houses(name)')
-        .eq('status', 'Pending')
-        .ilike('full_name', `%${incomingSearch.trim()}%`)
-        .order('full_name')
-        .limit(8);
-      setIncomingSearchResults(data || []);
-    }, 300);
-    return () => clearTimeout(handle);
-  }, [assigningMoveOut, incomingSearch]);
-
-  const linkIncomingResident = async (moveOutRequestId, incomingClientId) => {
-    setSavingIncomingLink(true);
-    const { error } = await supabase.from('move_out_requests')
-      .update({ incoming_client_id: incomingClientId })
-      .eq('id', moveOutRequestId);
-    setSavingIncomingLink(false);
-    if (error) { alert('Error linking incoming resident: ' + error.message); return; }
-    setAssigningMoveOut(null);
-    setIncomingSearch('');
-    setIncomingSearchResults([]);
-    loadAllData(true);
-  };
-
-  const unlinkIncomingResident = async (moveOutRequestId) => {
-    const { error } = await supabase.from('move_out_requests')
-      .update({ incoming_client_id: null })
-      .eq('id', moveOutRequestId);
-    if (error) { alert('Error removing link: ' + error.message); return; }
-    loadAllData(true);
-  };
-
-  // For when an approved move-out never actually happens — e.g. someone went to
-  // Level 4 / Live-Outs and then came back to the same house without ever leaving
-  // the program. Marks the request cancelled instead of deleting it, so there's
-  // still a record of what was approved and why it didn't go through.
-  const cancelMoveOut = async (moveOutRequestId) => {
-    if (!window.confirm("Cancel this move-out? Use this when someone decided to stay — it won't delete their history, just stops showing them as moving out.")) return;
-    const { error } = await supabase.from('move_out_requests')
-      .update({ status: 'cancelled' })
-      .eq('id', moveOutRequestId);
-    if (error) { alert('Error cancelling move-out: ' + error.message); return; }
-    loadAllData(true);
-  };
 
   const confirmMoveIn = async () => {
     if (!moveInModal) return;
@@ -946,277 +853,6 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
 
   const canSeeHouseChat = selected && (hasFullAccess || (isHouseManagerRole && assignedHouseIds.includes(selected.id)));
 
-  // --- All Residents grouping (mirrors the old Waitlist spreadsheet: houses bucketed by
-  // Women's/Men's/Kinship, with Live-Outs tracked as a flat roster of people rather than
-  // its own house block, since those residents are "pulled from whichever house they're
-  // actually in" rather than living at one dedicated address on this list). ---
-  const kinshipHousesList = houses.filter(h => (h.program || '').toLowerCase() === 'kinship');
-  const liveOutsHouseIds = new Set(houses.filter(h => (h.program || '').toLowerCase() === 'live-outs').map(h => h.id));
-  const regularHousesList = houses.filter(h => {
-    const p = (h.program || '').toLowerCase();
-    return p !== 'kinship' && p !== 'live-outs';
-  });
-  const womenHousesList = regularHousesList.filter(h => h.type === 'Women');
-  const menHousesList = regularHousesList.filter(h => h.type === 'Men');
-  const otherHousesList = regularHousesList.filter(h => h.type !== 'Women' && h.type !== 'Men');
-  // Level 4 counts here too, wherever that resident actually lives — that's exactly when
-  // staff want this list the most (see the waiting-for-a-bed tag elsewhere on this page).
-  const liveOutsRoster = allResidents.filter(r => r.level === 4 || liveOutsHouseIds.has(r.house_id));
-
-  const renderHouseBlock = (house) => {
-    const houseResidents = allResidents.filter(r => r.house_id === house.id);
-    if (houseResidents.length === 0) return null;
-    return (
-      <div key={house.id} style={s.houseGroup}>
-        <div style={s.houseGroupHeader}>
-          <span style={s.houseGroupName}>{highlight(house.name)}</span>
-          <span style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-            <span style={{ ...s.typeBadge, background: houseTypeBadgeColor(house.type).bg, color: houseTypeBadgeColor(house.type).color }}>{house.type}</span>
-            {(house.program || '').toLowerCase() === 'kinship' && <span style={{ ...s.typeBadge, background: '#ede9fe', color: '#7c3aed' }}>Kinship</span>}
-            {(house.program || '').toLowerCase() === 'live-outs' && <span style={{ ...s.typeBadge, background: '#ccfbf1', color: '#0f766e' }}>Live-Outs</span>}
-          </span>
-          {(() => {
-            const open = Math.max((house.total_beds || 0) - (house.occupied_beds || 0) - (house.pending_count || 0), 0);
-            return (
-              <span style={{ ...s.typeBadge, background: open > 0 ? '#dcfce7' : '#f4f4f5', color: open > 0 ? '#16a34a' : '#71717a' }}>
-                {open} bed{open !== 1 ? 's' : ''} available
-              </span>
-            );
-          })()}
-          <span style={s.houseGroupCount}>{houseResidents.length} resident{houseResidents.length !== 1 ? 's' : ''}</span>
-        </div>
-        <div style={s.residentTable}>
-          <div style={s.residentTableHeader}>
-            <span style={{ flex: 2 }}>Name</span>
-            <span style={{ flex: 1 }}>Status</span>
-            <span style={{ flex: 1 }}>Start Date</span>
-            <span style={{ flex: 1 }}>Balance</span>
-            <span style={{ flex: 2 }}>Notes</span>
-          </div>
-          {houseResidents.map(r => (
-            <div key={r.id} ref={r.id === firstMatchKey ? firstMatchRef : null}
-              style={{ ...s.residentTableRow, ...(residentMatches(r) ? { background: '#fef9c3', borderLeft: '4px solid #eab308' } : {}) }}>
-              <div style={{ flex: 2, display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <div style={s.resAvatar}>
-                  {r.photo_url
-                    ? <img src={r.photo_url} alt="" style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }} />
-                    : initials(r.full_name)}
-                </div>
-                <div>
-                  <span role="button" tabIndex={0} title="Open profile"
-                    onClick={() => openClientProfile(r)}
-                    onKeyDown={e => { if (e.key === 'Enter') openClientProfile(r); }}
-                    onMouseEnter={e => { e.currentTarget.style.textDecoration = 'underline'; e.currentTarget.style.color = '#b22222'; }}
-                    onMouseLeave={e => { e.currentTarget.style.textDecoration = 'none'; e.currentTarget.style.color = '#18181b'; }}
-                    style={{ color: '#18181b', fontSize: '14px', fontWeight: '500', margin: 0, cursor: 'pointer', display: 'inline-block' }}>
-                    {highlight(r.full_name)}
-                  </span>
-                  <p style={{ color: '#4b5563', fontSize: '14px', margin: '2px 0 0 0' }}>{r.status === 'Active' && r.level ? `Level ${r.level}` : '—'}</p>
-                  {moveOutLinks[r.id] && (
-                    <div style={{ marginTop: '4px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }} onClick={e => e.stopPropagation()}>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', background: '#fee2e2', border: '1px solid #b22222', color: '#b22222', borderRadius: '20px', padding: '2px 8px', fontSize: '12px', fontWeight: '600' }}>
-                        🚪 Moving out {new Date(moveOutLinks[r.id].date + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-                        {hasFullAccess && (
-                          <button onClick={() => cancelMoveOut(moveOutLinks[r.id].moveOutRequestId)} title="Cancel — they're staying"
-                            style={{ background: 'none', border: 'none', color: '#b22222', cursor: 'pointer', fontSize: '12px', padding: 0, marginLeft: '2px' }}>✕</button>
-                        )}
-                      </span>
-                      {moveOutLinks[r.id].incomingClientId ? (
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', background: '#dcfce7', border: '1px solid #16a34a', color: '#16a34a', borderRadius: '20px', padding: '2px 8px', fontSize: '12px', fontWeight: '600' }}>
-                          → {moveOutLinks[r.id].incomingName || 'Resident'} moving in {moveOutLinks[r.id].incomingMoveInDate ? new Date(moveOutLinks[r.id].incomingMoveInDate + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'soon'}
-                          {hasFullAccess && (
-                            <button onClick={() => unlinkIncomingResident(moveOutLinks[r.id].moveOutRequestId)} title="Remove link"
-                              style={{ background: 'none', border: 'none', color: '#16a34a', cursor: 'pointer', fontSize: '12px', padding: 0, marginLeft: '2px' }}>✕</button>
-                          )}
-                        </span>
-                      ) : hasFullAccess ? (
-                        assigningMoveOut === moveOutLinks[r.id].moveOutRequestId ? (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                            <input autoFocus value={incomingSearch} onChange={e => setIncomingSearch(e.target.value)}
-                              disabled={savingIncomingLink}
-                              placeholder="Search pending residents..."
-                              style={{ fontSize: '13px', padding: '4px 8px', borderRadius: '6px', border: '1px solid #c9c9cf', width: '210px' }} />
-                            {savingIncomingLink && <span style={{ fontSize: '12px', color: '#71717a' }}>Saving...</span>}
-                            {!savingIncomingLink && incomingSearchResults.length > 0 && (
-                              <div style={{ background: '#ffffff', border: '1px solid #c9c9cf', borderRadius: '8px', boxShadow: '0 4px 12px rgba(0,0,0,0.12)', maxHeight: '180px', overflowY: 'auto', width: '230px' }}>
-                                {incomingSearchResults.map(c => (
-                                  <div key={c.id} onClick={() => linkIncomingResident(moveOutLinks[r.id].moveOutRequestId, c.id)}
-                                    style={{ padding: '6px 10px', fontSize: '13px', cursor: 'pointer', borderBottom: '1px solid #f0f0f0' }}
-                                    onMouseEnter={e => e.currentTarget.style.background = '#f7f7f9'}
-                                    onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
-                                    <div style={{ color: '#18181b', fontWeight: '500' }}>{c.full_name}</div>
-                                    <div style={{ color: '#71717a', fontSize: '12px' }}>{c.houses?.name ? `Pending at ${c.houses.name}` : 'Pending, no house yet'}</div>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                            <button onClick={() => { setAssigningMoveOut(null); setIncomingSearch(''); setIncomingSearchResults([]); }}
-                              style={{ fontSize: '12px', color: '#71717a', background: 'none', border: 'none', cursor: 'pointer', padding: 0, textAlign: 'left' }}>
-                              Cancel
-                            </button>
-                          </div>
-                        ) : (
-                          <button onClick={() => { setAssigningMoveOut(moveOutLinks[r.id].moveOutRequestId); setIncomingSearch(''); setIncomingSearchResults([]); }}
-                            style={{ background: 'none', border: '1px dashed #9ca3af', color: '#52525b', borderRadius: '20px', padding: '2px 10px', fontSize: '12px', cursor: 'pointer' }}>
-                            + Assign incoming resident
-                          </button>
-                        )
-                      ) : null}
-                    </div>
-                  )}
-                </div>
-              </div>
-              <span style={{ flex: 1 }}>
-                <span style={{ ...s.typeBadge, background: statusColor(r.status).bg, color: statusColor(r.status).color }}>{r.status}</span>
-              </span>
-              {r.status === 'Pending' ? (
-                // Pending residents haven't moved in yet — show their expected move-in date,
-                // plus quick actions so staff don't have to open the house modal just to
-                // confirm (or back out) a move-in.
-                <div style={{ flex: 1 }} onClick={e => e.stopPropagation()}>
-                  <span style={{ fontSize: '14px', color: (r.expected_move_in_date || r.start_date) ? '#b45309' : '#71717a' }}
-                    title="Expected move-in">
-                    {(r.expected_move_in_date || r.start_date)
-                      ? `Exp. ${r.expected_move_in_date || r.start_date}`
-                      : <span style={{ fontStyle: 'italic' }}>No date set</span>}
-                  </span>
-                  <div style={{ display: 'flex', gap: '4px', marginTop: '4px' }}>
-                    <button onClick={() => { setMoveInModal(r); setMoveInRoomType(r.room_type || 'Double'); setMoveInDate(r.expected_move_in_date || new Date().toISOString().split('T')[0]); setDidNotMoveInMode(false); }}
-                      style={{ background: '#16a34a', border: 'none', color: '#18181b', padding: '3px 8px', borderRadius: '6px', fontSize: '11px', cursor: 'pointer', fontWeight: '600' }}>
-                      ✓ Move-In
-                    </button>
-                    <button onClick={() => { setMoveInModal(r); setDidNotMoveInMode(true); }}
-                      style={{ background: 'transparent', border: '1px solid #fee2e2', color: '#dc2626', padding: '3px 8px', borderRadius: '6px', fontSize: '11px', cursor: 'pointer', fontWeight: '500' }}>
-                      Did Not Move In
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <span style={{ flex: 1, color: '#52525b', fontSize: '14px' }}>{r.start_date || '—'}</span>
-              )}
-              <span style={{ flex: 1, color: parseFloat(r.balance) > 0 ? '#dc2626' : '#16a34a', fontSize: '14px', fontWeight: '500' }}>{formatBalance(r.balance)}</span>
-              <div style={{ flex: 2 }} onClick={e => e.stopPropagation()}>
-                {editingNotes.hasOwnProperty(r.id) ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                    <textarea autoFocus value={editingNotes[r.id]}
-                      onChange={e => setEditingNotes(prev => ({ ...prev, [r.id]: e.target.value }))}
-                      onBlur={() => saveNotes(r.id)}
-                      onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveNotes(r.id); } }}
-                      rows={2} placeholder="Add a note..."
-                      style={{ width: '100%', backgroundColor: '#ffffff', border: '1px solid #71717a', borderRadius: '6px', padding: '6px 8px', color: '#18181b', fontSize: '14px', resize: 'none', boxSizing: 'border-box', outline: 'none' }} />
-                    <span style={{ color: '#52525b', fontSize: '13px' }}>Enter to save · Shift+Enter for new line</span>
-                  </div>
-                ) : (
-                  <div onClick={e => { e.stopPropagation(); startEditingNotes(r.id, r.staff_notes); }}
-                    style={{ color: r.staff_notes ? '#52525b' : '#4b5563', fontSize: '14px', lineHeight: '1.4', cursor: 'text', minHeight: '20px', padding: '4px 6px', borderRadius: '6px', border: '1px solid transparent', transition: 'border-color 0.15s' }}
-                    onMouseEnter={e => e.currentTarget.style.borderColor = '#4b5563'}
-                    onMouseLeave={e => e.currentTarget.style.borderColor = 'transparent'}>
-                    {r.staff_notes || <span style={{ fontStyle: 'italic' }}>Click to add notes...</span>}
-                  </div>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-    );
-  };
-
-  const renderHouseSection = (title, list, theme) => {
-    const blocks = list.map(renderHouseBlock).filter(Boolean);
-    if (blocks.length === 0) return null;
-    return (
-      <div key={title} style={{ marginBottom: '8px' }}>
-        <div style={{ padding: '10px 16px', margin: '24px 0 10px', fontWeight: '700', fontSize: '16px', color: theme.color, background: theme.bg, border: `1px solid ${theme.border}`, borderRadius: '10px' }}>
-          {title}
-        </div>
-        {blocks}
-      </div>
-    );
-  };
-
-  const renderLiveOutsRoster = (list) => {
-    if (list.length === 0) return null;
-    return (
-      <div style={{ marginBottom: '8px' }}>
-        <div style={{ padding: '10px 16px', margin: '24px 0 10px', fontWeight: '700', fontSize: '16px', color: '#0f766e', background: '#ccfbf1', border: '1px solid #5eead4', borderRadius: '10px' }}>
-          🚶 Level 4 &amp; Live-Outs — {list.length} resident{list.length !== 1 ? 's' : ''} doing live-outs or waiting for a bed
-        </div>
-        <div style={s.residentTable}>
-          <div style={s.residentTableHeader}>
-            <span style={{ flex: 2 }}>Name</span>
-            <span style={{ flex: 2 }}>House</span>
-            <span style={{ flex: 1 }}>Status</span>
-            <span style={{ flex: 1 }}>Start Date</span>
-            <span style={{ flex: 1 }}>Balance</span>
-            <span style={{ flex: 2 }}>Notes</span>
-          </div>
-          {list.map(r => {
-            const house = houses.find(h => h.id === r.house_id);
-            return (
-              <div key={r.id} ref={r.id === firstMatchKey ? firstMatchRef : null}
-                style={{ ...s.residentTableRow, ...(residentMatches(r) ? { background: '#fef9c3', borderLeft: '4px solid #eab308' } : {}) }}>
-                <div style={{ flex: 2, display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <div style={s.resAvatar}>
-                    {r.photo_url
-                      ? <img src={r.photo_url} alt="" style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }} />
-                      : initials(r.full_name)}
-                  </div>
-                  <div>
-                    <span role="button" tabIndex={0} title="Open profile"
-                      onClick={() => openClientProfile(r)}
-                      onKeyDown={e => { if (e.key === 'Enter') openClientProfile(r); }}
-                      onMouseEnter={e => { e.currentTarget.style.textDecoration = 'underline'; e.currentTarget.style.color = '#b22222'; }}
-                      onMouseLeave={e => { e.currentTarget.style.textDecoration = 'none'; e.currentTarget.style.color = '#18181b'; }}
-                      style={{ color: '#18181b', fontSize: '14px', fontWeight: '500', margin: 0, cursor: 'pointer', display: 'inline-block' }}>
-                      {highlight(r.full_name)}
-                    </span>
-                    <p style={{ color: '#4b5563', fontSize: '14px', margin: '2px 0 0 0' }}>{r.status === 'Active' && r.level ? `Level ${r.level}` : '—'}</p>
-                  </div>
-                </div>
-                <span style={{ flex: 2, fontSize: '14px', color: '#52525b' }}>{house ? highlight(house.name) : '—'}</span>
-                <span style={{ flex: 1 }}>
-                  <span style={{ ...s.typeBadge, background: statusColor(r.status).bg, color: statusColor(r.status).color }}>{r.status}</span>
-                </span>
-                {r.status === 'Pending' ? (
-                  <span style={{ flex: 1, fontSize: '14px', color: (r.expected_move_in_date || r.start_date) ? '#b45309' : '#71717a' }}
-                    title="Expected move-in">
-                    {(r.expected_move_in_date || r.start_date)
-                      ? `Exp. ${r.expected_move_in_date || r.start_date}`
-                      : <span style={{ fontStyle: 'italic' }}>No date set</span>}
-                  </span>
-                ) : (
-                  <span style={{ flex: 1, color: '#52525b', fontSize: '14px' }}>{r.start_date || '—'}</span>
-                )}
-                <span style={{ flex: 1, color: parseFloat(r.balance) > 0 ? '#dc2626' : '#16a34a', fontSize: '14px', fontWeight: '500' }}>{formatBalance(r.balance)}</span>
-                <div style={{ flex: 2 }} onClick={e => e.stopPropagation()}>
-                  {editingNotes.hasOwnProperty(r.id) ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                      <textarea autoFocus value={editingNotes[r.id]}
-                        onChange={e => setEditingNotes(prev => ({ ...prev, [r.id]: e.target.value }))}
-                        onBlur={() => saveNotes(r.id)}
-                        onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveNotes(r.id); } }}
-                        rows={2} placeholder="Add a note..."
-                        style={{ width: '100%', backgroundColor: '#ffffff', border: '1px solid #71717a', borderRadius: '6px', padding: '6px 8px', color: '#18181b', fontSize: '14px', resize: 'none', boxSizing: 'border-box', outline: 'none' }} />
-                      <span style={{ color: '#52525b', fontSize: '13px' }}>Enter to save · Shift+Enter for new line</span>
-                    </div>
-                  ) : (
-                    <div onClick={e => { e.stopPropagation(); startEditingNotes(r.id, r.staff_notes); }}
-                      style={{ color: r.staff_notes ? '#52525b' : '#4b5563', fontSize: '14px', lineHeight: '1.4', cursor: 'text', minHeight: '20px', padding: '4px 6px', borderRadius: '6px', border: '1px solid transparent', transition: 'border-color 0.15s' }}
-                      onMouseEnter={e => e.currentTarget.style.borderColor = '#4b5563'}
-                      onMouseLeave={e => e.currentTarget.style.borderColor = 'transparent'}>
-                      {r.staff_notes || <span style={{ fontStyle: 'italic' }}>Click to add notes...</span>}
-                    </div>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-    );
-  };
-
   return (
     <div style={s.page}>
       <div style={s.header}>
@@ -1342,10 +978,6 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
                           borderRadius: '20px', padding: '3px 10px', fontSize: '12px', fontWeight: '600',
                         }}>
                           ✓ {mo.name} moving out {new Date(mo.date + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-                          {hasFullAccess && (
-                            <button onClick={e => { e.stopPropagation(); cancelMoveOut(mo.id); }} title="Cancel — they're staying"
-                              style={{ background: 'none', border: 'none', color: '#16a34a', cursor: 'pointer', fontSize: '12px', padding: 0, marginLeft: '2px' }}>✕</button>
-                          )}
                         </span>
                       ))}
                     </div>
@@ -1361,11 +993,98 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
 
           {mainView === 'residents' && (
             <div>
-              {renderHouseSection("🩷 Women's Houses", womenHousesList, { bg: '#fdf2f8', border: '#f9a8d4', color: '#9d174d' })}
-              {renderHouseSection("🩵 Men's Houses", menHousesList, { bg: '#eff6ff', border: '#93c5fd', color: '#1e40af' })}
-              {otherHousesList.length > 0 && renderHouseSection('🏠 Other Houses', otherHousesList, { bg: '#f4f4f5', border: '#d4d4d8', color: '#3f3f46' })}
-              {renderHouseSection('🤝 Kinship Houses', kinshipHousesList, { bg: '#f5f3ff', border: '#c4b5fd', color: '#6d28d9' })}
-              {renderLiveOutsRoster(liveOutsRoster)}
+              {houses.map(house => {
+                const houseResidents = allResidents.filter(r => r.house_id === house.id);
+                if (houseResidents.length === 0) return null;
+                return (
+                  <div key={house.id} style={s.houseGroup}>
+                    <div style={s.houseGroupHeader}>
+                      <span style={s.houseGroupName}>{highlight(house.name)}</span>
+                      <span style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+                        <span style={{ ...s.typeBadge, background: houseTypeBadgeColor(house.type).bg, color: houseTypeBadgeColor(house.type).color }}>{house.type}</span>
+                        {(house.program || '').toLowerCase() === 'kinship' && <span style={{ ...s.typeBadge, background: '#ede9fe', color: '#7c3aed' }}>Kinship</span>}
+                        {(house.program || '').toLowerCase() === 'live-outs' && <span style={{ ...s.typeBadge, background: '#ccfbf1', color: '#0f766e' }}>Live-Outs</span>}
+                      </span>
+                      {(() => {
+                        const open = Math.max((house.total_beds || 0) - (house.occupied_beds || 0) - (house.pending_count || 0), 0);
+                        return (
+                          <span style={{ ...s.typeBadge, background: open > 0 ? '#dcfce7' : '#f4f4f5', color: open > 0 ? '#16a34a' : '#71717a' }}>
+                            {open} bed{open !== 1 ? 's' : ''} available
+                          </span>
+                        );
+                      })()}
+                      <span style={s.houseGroupCount}>{houseResidents.length} resident{houseResidents.length !== 1 ? 's' : ''}</span>
+                    </div>
+                    <div style={s.residentTable}>
+                      <div style={s.residentTableHeader}>
+                        <span style={{ flex: 2 }}>Name</span>
+                        <span style={{ flex: 1 }}>Status</span>
+                        <span style={{ flex: 1 }}>Start Date</span>
+                        <span style={{ flex: 1 }}>Balance</span>
+                        <span style={{ flex: 2 }}>Notes</span>
+                      </div>
+                      {houseResidents.map(r => (
+                        <div key={r.id} ref={r.id === firstMatchKey ? firstMatchRef : null}
+                          style={{ ...s.residentTableRow, ...(residentMatches(r) ? { background: '#fef9c3', borderLeft: '4px solid #eab308' } : {}) }}>
+                          <div style={{ flex: 2, display: 'flex', alignItems: 'center', gap: '10px' }}>
+                            <div style={s.resAvatar}>
+                              {r.photo_url
+                                ? <img src={r.photo_url} alt="" style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }} />
+                                : initials(r.full_name)}
+                            </div>
+                            <div>
+                              <span role="button" tabIndex={0} title="Open profile"
+                                onClick={() => openClientProfile(r)}
+                                onKeyDown={e => { if (e.key === 'Enter') openClientProfile(r); }}
+                                onMouseEnter={e => { e.currentTarget.style.textDecoration = 'underline'; e.currentTarget.style.color = '#b22222'; }}
+                                onMouseLeave={e => { e.currentTarget.style.textDecoration = 'none'; e.currentTarget.style.color = '#18181b'; }}
+                                style={{ color: '#18181b', fontSize: '14px', fontWeight: '500', margin: 0, cursor: 'pointer', display: 'inline-block' }}>
+                                {highlight(r.full_name)}
+                              </span>
+                              <p style={{ color: '#4b5563', fontSize: '14px', margin: '2px 0 0 0' }}>{r.status === 'Active' && r.level ? `Level ${r.level}` : '—'}</p>
+                            </div>
+                          </div>
+                          <span style={{ flex: 1 }}>
+                            <span style={{ ...s.typeBadge, background: statusColor(r.status).bg, color: statusColor(r.status).color }}>{r.status}</span>
+                          </span>
+                          {r.status === 'Pending' ? (
+                            // Pending residents haven't moved in yet — show their expected move-in date
+                            <span style={{ flex: 1, fontSize: '14px', color: (r.expected_move_in_date || r.start_date) ? '#b45309' : '#71717a' }}
+                              title="Expected move-in">
+                              {(r.expected_move_in_date || r.start_date)
+                                ? `Exp. ${r.expected_move_in_date || r.start_date}`
+                                : <span style={{ fontStyle: 'italic' }}>No date set</span>}
+                            </span>
+                          ) : (
+                            <span style={{ flex: 1, color: '#52525b', fontSize: '14px' }}>{r.start_date || '—'}</span>
+                          )}
+                          <span style={{ flex: 1, color: parseFloat(r.balance) > 0 ? '#dc2626' : '#16a34a', fontSize: '14px', fontWeight: '500' }}>{formatBalance(r.balance)}</span>
+                          <div style={{ flex: 2 }} onClick={e => e.stopPropagation()}>
+                            {editingNotes.hasOwnProperty(r.id) ? (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                                <textarea autoFocus value={editingNotes[r.id]}
+                                  onChange={e => setEditingNotes(prev => ({ ...prev, [r.id]: e.target.value }))}
+                                  onBlur={() => saveNotes(r.id)}
+                                  onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveNotes(r.id); } }}
+                                  rows={2} placeholder="Add a note..."
+                                  style={{ width: '100%', backgroundColor: '#ffffff', border: '1px solid #71717a', borderRadius: '6px', padding: '6px 8px', color: '#18181b', fontSize: '14px', resize: 'none', boxSizing: 'border-box', outline: 'none' }} />
+                                <span style={{ color: '#52525b', fontSize: '13px' }}>Enter to save · Shift+Enter for new line</span>
+                              </div>
+                            ) : (
+                              <div onClick={e => { e.stopPropagation(); startEditingNotes(r.id, r.staff_notes); }}
+                                style={{ color: r.staff_notes ? '#52525b' : '#4b5563', fontSize: '14px', lineHeight: '1.4', cursor: 'text', minHeight: '20px', padding: '4px 6px', borderRadius: '6px', border: '1px solid transparent', transition: 'border-color 0.15s' }}
+                                onMouseEnter={e => e.currentTarget.style.borderColor = '#4b5563'}
+                                onMouseLeave={e => e.currentTarget.style.borderColor = 'transparent'}>
+                                {r.staff_notes || <span style={{ fontStyle: 'italic' }}>Click to add notes...</span>}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
               {allResidents.length === 0 && <p style={{ color: '#52525b' }}>{isHouseManagerRole ? 'No residents found in your assigned houses.' : 'No active residents found.'}</p>}
             </div>
           )}
@@ -1521,12 +1240,6 @@ const { error: insertError } = await supabase.from('house_timeline').insert([{
                               <p style={s.resMeta}>{r.status === 'Active' && r.level ? `Level ${r.level}` : '—'}{bedLabel(r) ? ` · ${bedLabel(r)}` : (r.room_type ? ` · ${r.room_type}` : '')}</p>
                             </div>
                             <span style={{ ...s.typeBadge, background: statusColor(r.status).bg, color: statusColor(r.status).color }}>{r.status}</span>
-                            {(r.status === 'Active' || r.status === 'Pending') && residentWaitlist[r.id] && ((selected.program || '').toLowerCase() === 'live-outs' || r.level === 4) && (
-                              <span style={{ ...s.typeBadge, background: '#fef3c7', color: '#92400e' }}
-                                title={`On the ${residentWaitlist[r.id]} waiting list for a bed`}>
-                                ⏳ Waiting for a bed
-                              </span>
-                            )}
                           </div>
                           {r.status === 'Pending' && (
                             <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid #c9c9cf' }} onClick={e => e.stopPropagation()}>
@@ -2820,16 +2533,11 @@ function MoveOutRequestsTab({ houseId, houseName, onReviewed }) {
   const fetchRequests = useCallback(async () => {
     setLoading(true);
     let q = supabase.from('move_out_requests')
-      // Disambiguated to the client_id FK — move_out_requests now has a second FK into
-      // clients (incoming_client_id, for the "who's moving into this bed" feature), so an
-      // unqualified clients(...) embed became ambiguous and PostgREST silently returned
-      // nothing instead of erroring loudly.
-      .select('*, clients!client_id(full_name, phone, level)')
+      .select('*, clients(full_name, phone, level)')
       .eq('house_id', houseId)
       .order('created_at', { ascending: false });
     if (filter !== 'all') q = q.eq('status', filter);
-    const { data, error } = await q;
-    if (error) console.error('Move-out requests fetch error:', error);
+    const { data } = await q;
     setRequests(data || []);
     setLoading(false);
   }, [houseId, filter]);
@@ -2917,7 +2625,7 @@ function MoveOutRequestsTab({ houseId, houseName, onReviewed }) {
                 <div>
                   <p style={{ margin: 0, color: '#18181b', fontWeight: '600', fontSize: '15px' }}>{r.clients?.full_name}</p>
                   <p style={{ margin: '3px 0 0', color: '#6b7280', fontSize: '13px' }}>
-                    Requested: {r.requested_move_out_date ? new Date(r.requested_move_out_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—'}
+                    Requested: {r.requested_move_out_date ? new Date(r.requested_move_out_date + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—'}
                     &nbsp;·&nbsp; Submitted: {new Date(r.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                   </p>
                 </div>
