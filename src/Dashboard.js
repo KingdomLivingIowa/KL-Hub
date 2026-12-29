@@ -950,7 +950,12 @@ const styles = {
     flexDirection: 'column',
     position: 'fixed',
     height: '100vh',
-    zIndex: 1000,
+    // Only needs to out-rank everything on mobile, where it's a drawer sliding in
+    // over the backdrop (999). On desktop it should sit low — most of the app's
+    // modals use z-index in the low hundreds to low thousands, and the sidebar
+    // being fixed at 1000 unconditionally was popping up on top of those instead
+    // of sitting underneath them like a normal column.
+    zIndex: isMobile ? 1000 : 1,
     boxShadow: isMobile && open ? '2px 0 16px rgba(0,0,0,0.25)' : 'none',
     transform: isMobile ? (open ? 'translateX(0)' : 'translateX(-100%)') : 'none',
     transition: isMobile ? 'transform 0.2s ease' : 'none',
