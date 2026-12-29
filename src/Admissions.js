@@ -40,7 +40,7 @@ const recipientEmails = (...candidates) => {
 };
 
 function Admissions({ onOpenClient }) {
-  const { isAdmin } = useUser();
+  const { isAdmin, user, fullName } = useUser();
   const [applications, setApplications] = useState([]);
   const [clients, setClients] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -92,6 +92,11 @@ function Admissions({ onOpenClient }) {
   const [acceptingId, setAcceptingId] = useState(null); // eslint-disable-line no-unused-vars
   const [sendingEmail, setSendingEmail] = useState(null);
   const [showEmailButtons, setShowEmailButtons] = useState(null);
+  // Re-Review: a denied application staff want to reconsider — { app } while open,
+  // plus the required note explaining why it's being brought back and reconsidered.
+  const [reReviewModal, setReReviewModal] = useState(null);
+  const [reReviewNote, setReReviewNote] = useState('');
+  const [reReviewSaving, setReReviewSaving] = useState(false);
 
   const debounceTimer = useRef(null);
 
@@ -600,6 +605,34 @@ function Admissions({ onOpenClient }) {
     }
   };
 
+  // Bring a denied application back for another look — requires a note explaining
+  // why, which gets logged on the application (same append-only pattern as the
+  // merge note below) so there's always a record of why a decision got revisited.
+  const submitReReview = async () => {
+    const app = reReviewModal;
+    if (!app) return;
+    if (!reReviewNote.trim()) { alert('Please explain why this application is being re-reviewed.'); return; }
+    setReReviewSaving(true);
+    try {
+      const stamp = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+      const who = fullName || user?.email || 'Staff';
+      const logLine = `Re-reviewed on ${stamp} by ${who}: ${reReviewNote.trim()} (was Denied → back to Pending)`;
+      const newNotes = [app.notes, logLine].filter(Boolean).join('\n');
+      const { error } = await supabase.from('applications').update({ status: 'pending', notes: newNotes }).eq('id', app.id);
+      if (error) { alert('Error re-opening application: ' + error.message); return; }
+      setApplications(prev => prev.map(a => a.id === app.id ? { ...a, status: 'pending', notes: newNotes } : a));
+      bustCache();
+      fetchApplications(true);
+      setReReviewModal(null);
+      setReReviewNote('');
+    } catch (err) {
+      console.error('submitReReview error:', err);
+      alert('Something went wrong: ' + err.message);
+    } finally {
+      setReReviewSaving(false);
+    }
+  };
+
   // An application that has already been merged into an existing client profile
   const MERGED_NOTE = 'Merged with existing client profile';
   const isMerged = (app) => (app.notes || '').includes(MERGED_NOTE);
@@ -1089,6 +1122,12 @@ function Admissions({ onOpenClient }) {
               → Move to Kinship
             </button>
           )}
+          {app.status === 'denied' && (
+            <button style={{ padding: '7px 14px', background: '#fef3c7', border: '1px solid #d97706', borderRadius: '8px', color: '#92400e', fontSize: '14px', cursor: 'pointer', fontWeight: '600' }}
+              onClick={() => { setReReviewModal(app); setReReviewNote(''); }}>
+              🔄 Re-Review
+            </button>
+          )}
           {isAdmin && (
             <button style={{ padding: '7px 14px', background: 'transparent', border: '1px solid #fee2e2', borderRadius: '8px', color: '#dc2626', fontSize: '14px', cursor: 'pointer', fontWeight: '500' }}
               onClick={() => deleteApplication(app.id)}>
@@ -1214,6 +1253,12 @@ function Admissions({ onOpenClient }) {
                 </div>
               ) : null)}
             </div>
+            {app.notes && (
+              <>
+                <p style={s.sectionDivider}>History</p>
+                <p style={{ color: '#4b5563', fontSize: '13px', whiteSpace: 'pre-wrap', lineHeight: '1.6', margin: 0 }}>{app.notes}</p>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -1429,6 +1474,36 @@ function Admissions({ onOpenClient }) {
               </button>
               <button style={s.cancelBtn} onClick={() => setDuplicateModal(null)}>
                 Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Re-Review a denied application */}
+      {reReviewModal && (
+        <div style={s.overlay} onClick={() => { if (!reReviewSaving) { setReReviewModal(null); setReReviewNote(''); } }}>
+          <div style={{ ...s.modal, maxWidth: '480px' }} onClick={e => e.stopPropagation()}>
+            <h3 style={{ color: '#18181b', margin: '0 0 8px 0', fontSize: '16px' }}>🔄 Re-Review Application</h3>
+            <p style={{ color: '#4b5563', fontSize: '14px', margin: '0 0 16px 0' }}>
+              {`${reReviewModal.first_name || ''} ${reReviewModal.last_name || ''}`.trim() || 'This applicant'} will move from Denied back to Pending so you can reconsider it. Explain why — this gets logged on the application for the record.
+            </p>
+            <textarea
+              autoFocus
+              value={reReviewNote}
+              onChange={e => setReReviewNote(e.target.value)}
+              rows={4}
+              placeholder="e.g. Spoke with the client's PO, circumstances have changed since the original denial..."
+              style={{ width: '100%', boxSizing: 'border-box', border: '1px solid #c9c9cf', borderRadius: '8px', padding: '10px 12px', fontSize: '14px', color: '#18181b', resize: 'vertical', marginBottom: '16px', fontFamily: 'inherit' }}
+            />
+            <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
+              <button onClick={() => { setReReviewModal(null); setReReviewNote(''); }} disabled={reReviewSaving}
+                style={{ padding: '8px 16px', background: 'transparent', border: '1px solid #b8b8bf', borderRadius: '8px', color: '#52525b', fontSize: '14px', cursor: 'pointer' }}>
+                Cancel
+              </button>
+              <button onClick={submitReReview} disabled={reReviewSaving || !reReviewNote.trim()}
+                style={{ padding: '8px 16px', background: '#d97706', border: 'none', borderRadius: '8px', color: '#ffffff', fontSize: '14px', cursor: 'pointer', fontWeight: '600', opacity: (reReviewSaving || !reReviewNote.trim()) ? 0.6 : 1 }}>
+                {reReviewSaving ? 'Moving back to Pending...' : 'Move to Pending'}
               </button>
             </div>
           </div>
